@@ -43,6 +43,9 @@ Full 67-bug ledger: [`data/VERIFIED_LEADERBOARD.md`](data/VERIFIED_LEADERBOARD.m
 pip install -r requirements.txt
 export SUBQ_API_KEY="your_subq_api_key"
 
+# Reproduce Top-3 flagship live-HEAD bugs (FastAPI, Requests, OpenAI Agents SDK) in 1 command (<8s, no API key needed)
+python scripts/reproduce_top3_live.py
+
 # Launch interactive Cross-History Bug X-Ray UI on http://127.0.0.1:8810
 python -m git_autopsy serve --port 8810
 
