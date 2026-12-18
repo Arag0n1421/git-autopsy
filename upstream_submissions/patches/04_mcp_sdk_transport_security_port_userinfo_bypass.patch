@@ -1,0 +1,26 @@
+--- a/src/mcp/server/transport_security.py
++++ b/src/mcp/server/transport_security.py
+@@ -56,6 +56,10 @@
+ 
+     Only applies when `enable_dns_rebinding_protection` is `True`.
+     """
++
++
++def _is_valid_port(port: str) -> bool:
++    return port.isascii() and port.isdigit() and 1 <= int(port) <= 65535
+ 
+ 
+ def _is_allowed(value: str, allowlist: list[str]) -> bool:
+@@ -65,7 +69,11 @@
+     entries = {entry.lower() for entry in allowlist}
+     if value in entries:
+         return True
+-    return any(value.startswith(entry.removesuffix("*")) for entry in entries if entry.endswith(":*"))
++    return any(
++        value.startswith(prefix := entry.removesuffix("*")) and _is_valid_port(value[len(prefix) :])
++        for entry in entries
++        if entry.endswith(":*")
++    )
+ 
+ 
+ def _is_scheme_allowed(origin: str, allowlist: list[str]) -> bool:

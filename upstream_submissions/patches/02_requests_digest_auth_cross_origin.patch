@@ -1,0 +1,66 @@
+diff --git a/src/requests/auth.py b/src/requests/auth.py
+index aff9b5ba..7f1cabc5 100644
+--- a/src/requests/auth.py
++++ b/src/requests/auth.py
+@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Final, cast, overload
+ from ._internal_utils import to_native_string
+ from .compat import basestring, str, urlparse
+ from .cookies import extract_cookies_to_jar
+-from .utils import parse_dict_header
++from .utils import DEFAULT_PORTS, parse_dict_header
+ 
+ if TYPE_CHECKING:
+     from http.cookiejar import CookieJar
+@@ -149,11 +149,21 @@ class HTTPDigestAuth(AuthBase):
+         if not hasattr(self._thread_local, "init"):
+             self._thread_local.init = True
+             self._thread_local.last_nonce = ""
++            self._thread_local.last_origin = None
+             self._thread_local.nonce_count = 0
+             self._thread_local.chal = {}
+             self._thread_local.pos = None
+             self._thread_local.num_401_calls = None
+ 
++    @staticmethod
++    def _origin_for(url: str) -> tuple[str, str | None, int | None]:
++        parsed = urlparse(url)
++        scheme = (parsed.scheme or "").lower()
++        port = (
++            parsed.port if parsed.port is not None else DEFAULT_PORTS.get(scheme)
++        )
++        return (scheme, parsed.hostname, port)
++
+     def build_digest_header(self, method: str, url: str) -> str | None:
+         """
+         :rtype: str
+@@ -304,10 +314,15 @@ class HTTPDigestAuth(AuthBase):
+             extract_cookies_to_jar(cookie_jar, r.request, r.raw)
+             prep.prepare_cookies(cookie_jar)
+ 
++            origin = self._origin_for(cast(str, prep.url))
++            if self._thread_local.last_origin != origin:
++                self._thread_local.last_nonce = ""
++                self._thread_local.nonce_count = 0
+             _digest_auth = self.build_digest_header(
+                 cast(str, prep.method), cast(str, prep.url)
+             )
+             if _digest_auth:
++                self._thread_local.last_origin = origin
+                 prep.headers["Authorization"] = _digest_auth
+             _r = r.connection.send(prep, **kwargs)
+             _r.history.append(r)
+@@ -321,8 +336,12 @@ class HTTPDigestAuth(AuthBase):
+     def __call__(self, r: PreparedRequest) -> PreparedRequest:
+         # Initialize per-thread state, if needed
+         self.init_per_thread_state()
+-        # If we have a saved nonce, skip the 401
+-        if self._thread_local.last_nonce:
++        # If we have a saved nonce for the same origin, skip the 401
++        if (
++            self._thread_local.last_nonce
++            and self._thread_local.last_origin
++            == self._origin_for(cast(str, r.url))
++        ):
+             _digest_auth = self.build_digest_header(
+                 cast(str, r.method), cast(str, r.url)
+             )
