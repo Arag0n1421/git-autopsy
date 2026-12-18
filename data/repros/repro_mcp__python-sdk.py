@@ -1,6 +1,6 @@
 r"""Standalone deterministic HEAD reproduction script for modelcontextprotocol/python-sdk (mcp__python-sdk).
 
-Imports and executes live HEAD modules from `/Volumes/ExternalSSD/Projects/_savant_targets/mcp__python-sdk`
+Imports and executes live HEAD modules from `$GIT_AUTOPSY_TARGETS_DIR/mcp__python-sdk`
 to verify 5 unpatched cross-history bugs on HEAD (85cb512091ffe53ecb10b383b30a72b23f847aef):
 
 - BUG-1: `TransportSecurityMiddleware` wildcard-port `_is_allowed()` accepts arbitrary external domains via
@@ -31,12 +31,14 @@ from __future__ import annotations
 
 import base64
 import functools
+import os
 import sys
+import tempfile
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Literal, NewType
 
-REPO_ROOT = Path("/Volumes/ExternalSSD/Projects/_savant_targets/mcp__python-sdk")
+REPO_ROOT = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "mcp__python-sdk" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "mcp__python-sdk") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "mcp__python-sdk").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "mcp__python-sdk")))
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "src" / "mcp-types"))
 

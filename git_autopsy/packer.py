@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-_SAVANT_TARGETS_DIR = Path("/Volumes/ExternalSSD/Projects/_savant_targets")
+_SAVANT_TARGETS_DIR = Path(__file__).resolve().parent.parent.parent / "_savant_targets"
 DEFAULT_CACHE_DIR = os.environ.get(
     "GIT_AUTOPSY_CACHE_DIR",
     str(_SAVANT_TARGETS_DIR)

@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import io
 import re
+import os
 import sys
+import tempfile
 from pathlib import Path
 
-REPO_ROOT = Path("/Volumes/ExternalSSD/Projects/_savant_targets/textualize__rich")
+REPO_ROOT = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "textualize__rich" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "textualize__rich") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "textualize__rich").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "textualize__rich")))
 sys.path.insert(0, str(REPO_ROOT))
 
 import rich  # noqa: E402

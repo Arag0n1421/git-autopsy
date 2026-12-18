@@ -17,12 +17,13 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import tempfile
 from dataclasses import dataclass
 
 os.environ['PYDANTIC_AI_NO_BANNER'] = '1'
 os.environ['PYDANTIC_AI_NO_VERSION_CHECK'] = '1'
 
-REPO_ROOT = '/Volumes/ExternalSSD/Projects/_savant_targets/pydantic__pydantic-ai'
+REPO_ROOT = str((Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "pydantic__pydantic-ai" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "pydantic__pydantic-ai") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "pydantic__pydantic-ai").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "pydantic__pydantic-ai"))))
 for _sub in ('pydantic_ai_slim', 'pydantic_graph', 'pydantic_evals', '.pydeps'):
     _path = os.path.join(REPO_ROOT, _sub)
     if _path not in sys.path:

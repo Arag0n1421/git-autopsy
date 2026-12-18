@@ -5,11 +5,12 @@ from __future__ import annotations
 import io
 import os
 import sys
+import tempfile
 from email.message import Message
 from pathlib import Path
 from typing import Any
 
-REPO_SRC = Path("/Volumes/ExternalSSD/Projects/_savant_targets/psf__requests/src")
+REPO_SRC = ((Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "psf__requests" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "psf__requests") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "psf__requests").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "psf__requests"))) / "src")
 sys.path.insert(0, str(REPO_SRC))
 
 import requests  # noqa: E402

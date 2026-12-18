@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path("/Volumes/ExternalSSD/Projects/_savant_targets/tornadoweb__tornado")
+REPO_ROOT = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "tornadoweb__tornado" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "tornadoweb__tornado") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "tornadoweb__tornado").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "tornadoweb__tornado")))
 sys.path.insert(0, str(REPO_ROOT))
 
 import tornado  # noqa: E402
@@ -90,7 +90,7 @@ async def _repro_bug_2_async() -> str:
         def get_modified_time(self) -> datetime.datetime:
             return datetime.datetime(2026, 6, 1, 12, 0, 0)
 
-    tmp_base = Path("/Volumes/ExternalSSD/tmp")
+    tmp_base = Path(tempfile.gettempdir())
     tmp_base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=str(tmp_base)) as td:
         sample = Path(td) / "hello.txt"
@@ -297,7 +297,7 @@ async def _repro_bug_5_async() -> str:
         try:
             await stream.start_tls(
                 False,
-                ssl_options={"certfile": "/Volumes/ExternalSSD/tmp/definitely_missing_cert_12345.pem"},
+                ssl_options={"certfile": str(Path(tempfile.gettempdir())) + "/definitely_missing_cert_12345.pem"},
             )
         except Exception as exc:
             wrap_exc = exc
@@ -341,7 +341,7 @@ def repro_bug_5_start_tls_leaks_fd_and_breaks_close() -> str:
 
 def repro_bug_6_locale_stale_cache_and_format_day_tz() -> str:
     """BUG-6: Locale loading leaves stale Locale._cache entries and format_day ignores tzinfo."""
-    tmp_base = Path("/Volumes/ExternalSSD/tmp")
+    tmp_base = Path(tempfile.gettempdir())
     tmp_base.mkdir(parents=True, exist_ok=True)
     orig_translations = locale._translations
     orig_supported = locale._supported_locales

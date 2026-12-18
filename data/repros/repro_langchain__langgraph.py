@@ -1,13 +1,14 @@
 """Standalone live-HEAD reproduction suite for langchain-ai/langgraph (slug: langchain__langgraph).
 
 Imports and tests the cloned repository's actual HEAD source tree directly from
-`/Volumes/ExternalSSD/Projects/_savant_targets/langchain__langgraph`.
+`$GIT_AUTOPSY_TARGETS_DIR/langchain__langgraph`.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, TypedDict
@@ -17,10 +18,10 @@ import os
 REPO_ROOT = Path(
     os.environ.get(
         "GIT_AUTOPSY_TARGET_REPO",
-        "/Volumes/ExternalSSD/Projects/_savant_targets/langchain__langgraph",
+        str((Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "langchain__langgraph" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "langchain__langgraph") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "langchain__langgraph").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "langchain__langgraph")))),
     )
 )
-ISOLATED_DEPS = Path("/Volumes/ExternalSSD/Projects/_savant_targets/.deps_langchain__langgraph")
+ISOLATED_DEPS = (Path(tempfile.gettempdir()) / ".deps_langchain__langgraph")
 
 _LIB_PATHS = [
     REPO_ROOT / "libs" / "langgraph",

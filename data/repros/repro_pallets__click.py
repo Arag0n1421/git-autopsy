@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-REPO_ROOT = Path("/Volumes/ExternalSSD/Projects/_savant_targets/pallets__click")
+REPO_ROOT = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "pallets__click" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "pallets__click") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "pallets__click").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "pallets__click")))
 SRC_ROOT = REPO_ROOT / "src"
 sys.path.insert(0, str(SRC_ROOT))
 

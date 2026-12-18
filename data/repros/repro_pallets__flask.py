@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-DEFAULT_FLASK_SRC = "/Volumes/ExternalSSD/Projects/_savant_targets/pallets__flask/src"
+DEFAULT_FLASK_SRC = str((Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "pallets__flask" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "pallets__flask") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "pallets__flask").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "pallets__flask"))) / "src")
 ACTIVE_FLASK_SRC = os.environ.get("FLASK_SRC_DIR", DEFAULT_FLASK_SRC)
 sys.path.insert(0, ACTIVE_FLASK_SRC)
 

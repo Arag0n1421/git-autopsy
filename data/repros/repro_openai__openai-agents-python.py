@@ -2,7 +2,7 @@
 """Standalone deterministic HEAD bug reproduction suite for openai/openai-agents-python.
 
 Target HEAD: bbd14130480597d42f2e64c7cab10ddc4c2cbe3c
-Tests actual cloned source under /Volumes/ExternalSSD/Projects/_savant_targets/openai__openai-agents-python/src
+Tests actual cloned source under $GIT_AUTOPSY_TARGETS_DIR/openai__openai-agents-python/src
 with zero external network calls and zero native/GPU dependencies.
 """
 
@@ -12,11 +12,12 @@ import asyncio
 import glob
 import os
 import sys
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path("/Volumes/ExternalSSD/Projects/_savant_targets/openai__openai-agents-python")
+REPO_ROOT = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "openai__openai-agents-python" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "openai__openai-agents-python") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "openai__openai-agents-python").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "openai__openai-agents-python")))
 REPO_SRC = REPO_ROOT / "src"
 
 # Add target repo isolated pure-Python site-packages if running from another interpreter

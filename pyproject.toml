@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "git-autopsy"
+version = "0.2.0"
+description = "Whole-repository + multi-year git archaeology bug hunter on SubQ Savant 1.4 (4.19M ctx) + Snap 1.3 (/v1/systemone)"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27.0"]
+
+[project.scripts]
+git-autopsy = "git_autopsy.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["git_autopsy*"]
+
+[tool.setuptools.package-data]
+git_autopsy = ["static/*"]

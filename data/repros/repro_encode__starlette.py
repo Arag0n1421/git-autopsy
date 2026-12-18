@@ -2,18 +2,20 @@
 """Standalone deterministic reproduction suite for encode/starlette HEAD bugs.
 
 Imports and exercises live HEAD source directly from:
-  /Volumes/ExternalSSD/Projects/_savant_targets/encode__starlette
+  $GIT_AUTOPSY_TARGETS_DIR/encode__starlette
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
+import os
 import sys
+import tempfile
 import types
 from pathlib import Path
 
-REPO_ROOT = Path("/Volumes/ExternalSSD/Projects/_savant_targets/encode__starlette")
+REPO_ROOT = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "encode__starlette" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "encode__starlette") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "encode__starlette").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "encode__starlette")))
 sys.path.insert(0, str(REPO_ROOT))
 
 # Starlette derives `starlette._version` at wheel-build time via hatch-vcs (commit c150aac3).

@@ -31,7 +31,7 @@ from git_autopsy.packer import DEFAULT_MAX_CHARS, pack_repository  # noqa: E402
 DATA_DIR = ROOT / "data"
 SHOWCASE_PATH = DATA_DIR / "verified_showcase.json"
 OUT_PATH = DATA_DIR / "rag_vs_savant_benchmark.json"
-TARGETS_DIR = Path("/Volumes/ExternalSSD/Projects/_savant_targets")
+TARGETS_DIR = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else (Path(__file__).resolve().parent.parent.parent / "_savant_targets"))
 
 CHUNK_SIZE_CHARS = 500
 TOP_K = 10

@@ -15,7 +15,7 @@ DATA_DIR = ROOT / "data"
 FINDINGS_DIR = DATA_DIR / "findings"
 SHOWCASE_PATH = DATA_DIR / "verified_showcase.json"
 LEADERBOARD_PATH = DATA_DIR / "VERIFIED_LEADERBOARD.md"
-TARGETS_DIR = Path("/Volumes/ExternalSSD/Projects/_savant_targets")
+TARGETS_DIR = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else (Path(__file__).resolve().parent.parent.parent / "_savant_targets"))
 
 REPO_METADATA: dict[str, dict[str, Any]] = {
     "fastapi__fastapi": {"featured_rank": 1, "repo_stars_approx": 85000, "fame_tier": "iconic"},

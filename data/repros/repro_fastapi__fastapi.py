@@ -1,17 +1,19 @@
 """Standalone deterministic reproduction suite for unpatched HEAD bugs in fastapi/fastapi.
 
-Target repository: /Volumes/ExternalSSD/Projects/_savant_targets/fastapi__fastapi
+Target repository: $GIT_AUTOPSY_TARGETS_DIR/fastapi__fastapi
 HEAD commit: be154114d8e42cb8700f6da5e674581ee45acca0 (FastAPI 0.168.3)
 """
 
 import datetime
 import json
+import os
 import sys
+import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Any
 
-REPO_ROOT = Path("/Volumes/ExternalSSD/Projects/_savant_targets/fastapi__fastapi").resolve()
+REPO_ROOT = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "fastapi__fastapi" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "fastapi__fastapi") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "fastapi__fastapi").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "fastapi__fastapi"))).resolve()
 sys.path.insert(0, str(REPO_ROOT))
 
 import fastapi  # noqa: E402

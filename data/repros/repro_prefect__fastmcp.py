@@ -1,6 +1,6 @@
 """Standalone deterministic HEAD reproduction script for PrefectHQ/fastmcp (prefect__fastmcp).
 
-Imports and executes live HEAD modules from `/Volumes/ExternalSSD/Projects/_savant_targets/prefect__fastmcp`
+Imports and executes live HEAD modules from `$GIT_AUTOPSY_TARGETS_DIR/prefect__fastmcp`
 to verify 4 unpatched cross-history bugs on HEAD (bf2308919e54dd01584e7a011d54431bd323dea7):
 
 - BUG-1: Non-identifier URI template parameters ($top, $id, 1id) break `match_uri_template()`
@@ -21,12 +21,14 @@ to verify 4 unpatched cross-history bugs on HEAD (bf2308919e54dd01584e7a011d5443
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
+import tempfile
 import types
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-REPO_ROOT = Path("/Volumes/ExternalSSD/Projects/_savant_targets/prefect__fastmcp")
+REPO_ROOT = (Path(os.environ["GIT_AUTOPSY_TARGETS_DIR"]) / "prefect__fastmcp" if os.environ.get("GIT_AUTOPSY_TARGETS_DIR") else ((Path(__file__).resolve().parents[3] / "_savant_targets" / "prefect__fastmcp") if (Path(__file__).resolve().parents[3] / "_savant_targets" / "prefect__fastmcp").is_dir() else (Path(tempfile.gettempdir()) / "git_autopsy_targets" / "prefect__fastmcp")))
 for _sub in ("fastmcp_slim", "fastmcp_tasks", "fastmcp_events", "fastmcp_remote", ".pydeps"):
     _candidate = REPO_ROOT / _sub
     if _candidate.exists():
