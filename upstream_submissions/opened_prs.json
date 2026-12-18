@@ -1,0 +1,32 @@
+[
+  {
+    "upstream": "fastapi/fastapi",
+    "branch": "fix/annotated-typealiastype-depends",
+    "pr_url": "https://github.com/fastapi/fastapi/pull/16977",
+    "ok": true
+  },
+  {
+    "upstream": "psf/requests",
+    "branch": "fix/digest-auth-origin-scoping",
+    "pr_url": "ERROR: pull request create failed: GraphQL: Arag0n1421 does not have the correct permissions to execute `CreatePullRequest` (createPullRequest)",
+    "ok": false
+  },
+  {
+    "upstream": "openai/openai-agents-python",
+    "branch": "fix/handoff-filter-inputitem-tools",
+    "pr_url": "ERROR: pull request create failed: GraphQL: Arag0n1421 does not have the correct permissions to execute `CreatePullRequest` (createPullRequest)",
+    "ok": false
+  },
+  {
+    "upstream": "modelcontextprotocol/python-sdk",
+    "branch": "fix/oauth-step-up-preserve-scope",
+    "pr_url": "https://github.com/modelcontextprotocol/python-sdk/pull/4154",
+    "ok": true
+  },
+  {
+    "upstream": "pallets/click",
+    "branch": "fix/atomic-file-honor-delete-on-exception",
+    "pr_url": "ERROR: pull request create failed: GraphQL: Arag0n1421 does not have the correct permissions to execute `CreatePullRequest` (createPullRequest)",
+    "ok": false
+  }
+]
