@@ -1,0 +1,189 @@
+{
+  "slug": "fastapi__fastapi",
+  "repo": "fastapi/fastapi",
+  "repo_url": "https://github.com/fastapi/fastapi",
+  "head_sha": "be154114d8e42cb8700f6da5e674581ee45acca0",
+  "pack_stats": {
+    "prompt_tokens": 1265685,
+    "head_files": 581,
+    "commits_packed": 703,
+    "chars": 4249921
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1265685,
+    "cached_tokens": 0,
+    "ttft_ms": 242512.6,
+    "total_ms": 242513.4,
+    "subq_cost_usd": 0.134761
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1264960,
+    "cached_tokens": 1264640,
+    "cache_hit_pct": 99.97,
+    "ttft_ms": 78065.1,
+    "total_ms": 85911.2,
+    "subq_cost_usd": 0.015784
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.618,
+    "state_corruption_risk": 0.6971,
+    "auth_or_validation_bypass_risk": 0.4712,
+    "race_or_lifecycle_risk": 0.69,
+    "dependency_injection_scope_cache_risk": 0.7775,
+    "streaming_sse_body_limit_risk": 0.7289,
+    "telemetry_middleware_lifecycle_risk": 0.6765,
+    "pydantic_serialization_openapi_drift_risk": 0.8399
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "PEP 695 TypeAliasType dependency wrapped in Annotated metadata silently degrades into client-controlled Query parameter",
+      "severity": "high",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit a28c7cc0e178 added single-level `is_typealiastype()` unwrapping in `get_parameterless_sub_dependant()` assuming Python flattens nested `Annotated` types, but Python preserves PEP 695 `TypeAliasType` boundaries inside outer `Annotated[Alias, Doc(...)]`, causing `_get_annotated_info()` 370 lines away to drop `Depends()` and turn auth dependencies into query params.",
+      "token_distance_bridged": 205530,
+      "origin_commit": {
+        "sha": "a28c7cc0e1785a88618e8275100bb778df06b334",
+        "date": "2026-12-10",
+        "subject": "✨ Support `Annotated` dependencies in `dependencies=` lists (#16900)",
+        "tok_offset": 384336,
+        "excerpt": "+++ b/fastapi/dependencies/utils.py\n@@ -145,7 +145,34 @@ def ensure_multipart_is_installed() -> None:\n             raise RuntimeError(multipart_not_installed_error) from None\n \n \n-def get_parameterless_sub_dependant(*, depends: params.Depends, path: str) -> Dependant:\n+def _get_annotated_info(\n+    annotation: Any,\n+) -> tuple[Any, FieldInfo | params.Depends | None]:\n+    if get_origin(annotation) is Annotated:\n+        annotation, *metadata = get_args(annotation)\n+        for item in reversed(metadata):\n+            if isinstance(item, (params.Param, params.Body, params.Depends)):\n+                return annotation, item\n+    return annotation, None\n+\n+\n+def _resolve_depends(depends: params.Depends, annotation: Any) -> params.Depends:\n+    if depends.dependency is None:\n+        return dataclasses.replace(depends, dependency=annotation)\n+    return depends\n+\n+\n+def get_parameterless_sub"
+      },
+      "live_bug": {
+        "file": "fastapi/dependencies/utils.py",
+        "lines": "154-182",
+        "tok_offset": 178806,
+        "code_excerpt": "def _get_annotated_info(\n    annotation: Any,\n) -> tuple[Any, FieldInfo | params.Depends | None]:\n    if get_origin(annotation) is Annotated:\n        annotation, *metadata = get_args(annotation)\n        for item in reversed(metadata):\n            if isinstance(item, (params.Param, params.Body, params.Depends)):\n                return annotation, item\n    return annotation, None\n\n\ndef _resolve_depends(depends: params.Depends, annotation: Any) -> params.Depends:\n    if depends.dependency is None:\n        return dataclasses.replace(depends, dependency=annotation)\n    return depends\n\n\ndef get_parameterless_sub_dependant(\n    *, depends: params.Dependency, path: str\n) -> Dependant:\n    if not isinstance(depends, params.Depends):\n        annotation = depends.__value__ if is_typealiastype(depends) else depends\n        type_annotation, marker = _get_annotated_info(annotation)\n        if not isinstance(marker, params.Depends):\n            raise TypeError(\n                \"Items in `dependencies` must be Depends() or Annotated types with Depends().\"\n            )\n        depends = _resolve_depends(marker, type_annotation)\n    assert callable(depends.dependency), ("
+      },
+      "repro_script_path": "data/repros/repro_fastapi__fastapi.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-1 REPRODUCED] GET /whoami without query -> 422 (Depends skipped); GET /whoami?principal=unverified-query-override -> {'principal': 'unverified-query-override'} (client query injected); dependencies=[Annotated[SessionPrincipalDep, Doc(...)]] -> TypeError: Items in `dependencies` must be Depends() or Annotated types with Depends().",
+      "fix_patch": "--- a/fastapi/dependencies/utils.py\n+++ b/fastapi/dependencies/utils.py\n@@ -154,12 +154,21 @@\n def _get_annotated_info(\n     annotation: Any,\n ) -> tuple[Any, FieldInfo | params.Depends | None]:\n-    if get_origin(annotation) is Annotated:\n-        annotation, *metadata = get_args(annotation)\n-        for item in reversed(metadata):\n-            if isinstance(item, (params.Param, params.Body, params.Depends)):\n-                return annotation, item\n-    return annotation, None\n+    found_marker: FieldInfo | params.Depends | None = None\n+    while True:\n+        if is_typealiastype(annotation):\n+            annotation = annotation.__value__\n+            continue\n+        if get_origin(annotation) is Annotated:\n+            annotation, *metadata = get_args(annotation)\n+            if found_marker is None:\n+                for item in reversed(metadata):\n+                    if isinstance(item, (params.Param, params.Body, params.Depends)):\n+                        found_marker = item\n+                        break\n+            continue\n+        break\n+    return annotation, found_marker\n \n \n def _resolve_depends(depends: params.Depends, annotation: Any) -> params.Depends:\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "OpenAPI callback generation drops _IncludedRouter callbacks and discards callback securitySchemes and validation error schemas",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "When `include_router()` switched from copying `APIRoute` objects to wrapping routers in `_IncludedRouter` / `RouteContext` (commit 5e6a1eec1fbc), `get_fields_from_routes()` was updated to traverse `iter_route_contexts()`, but `get_openapi_path()` kept `isinstance(callback, routing.APIRoute)` and discarded `cb_security_schemes` and `cb_definitions`, leaving broken `$ref`s.",
+      "token_distance_bridged": 596572,
+      "origin_commit": {
+        "sha": "5e6a1eec1fbc0acbe0a813e981cfd69539051b52",
+        "date": "2026-10-14",
+        "subject": "🐛 Fix included route metadata in `iter_route_contexts()` (#16484)",
+        "tok_offset": 811790,
+        "excerpt": "[COMMIT 5e6a1eec1fbc0acbe0a813e981cfd69539051b52 | date=2026-10-14 | tok_offset=811790]\nSubject: 🐛 Fix included route metadata in `iter_route_contexts()` (#16484)\nAuthor: Sebastián Ramírez\n---\n fastapi/routing.py                   |  2 +\n tests/test_router_include_context.py | 89 +++++++++++++++++++++++++++++++++++-\n 2 files changed, 90 insertions(+), 1 deletion(-)\n\ndiff --git a/fastapi/routing.py b/fastapi/routing.py\nindex 481660275..4eec6d1c7 100644\n--- a/fastapi/routing.py\n+++ b/fastapi/routing.py\n@@ -1592,6 +1592,8 @@ class RouteContext:\n     @property\n     def _effective_route(self) -> BaseRoute | _EffectiveRouteContext:\n         if self._route_context is not None:\n+            if self._route_context.starlette_route is not None:\n+                return self._route_context.starlette_route\n             return self._route_context\n         return self.route\n \ndiff --git a/tests/test_rou"
+      },
+      "live_bug": {
+        "file": "fastapi/openapi/utils.py",
+        "lines": "378-395",
+        "tok_offset": 215218,
+        "code_excerpt": "            if route.callbacks:\n                callbacks = {}\n                for callback in route.callbacks:\n                    if isinstance(callback, routing.APIRoute):\n                        (\n                            cb_path,\n                            cb_security_schemes,\n                            cb_definitions,\n                        ) = get_openapi_path(\n                            route=cast(routing._APIRouteLike, callback),\n                            operation_ids=operation_ids,\n                            model_name_map=model_name_map,\n                            field_mapping=field_mapping,\n                            separate_input_output_schemas=separate_input_output_schemas,\n                        )\n                        callbacks[callback.name] = {callback.path: cb_path}\n                operation[\"callbacks\"] = callbacks\n            if route.status_code is not None:"
+      },
+      "repro_script_path": "data/repros/repro_fastapi__fastapi.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-2 REPRODUCED] include_router() callbacks -> {} (dropped despite WebhookEvent in components.schemas); direct callback security=[{'HTTPBearer': []}] with components.securitySchemes=None and dangling 422 $ref=#/components/schemas/HTTPValidationError (schemas=['WebhookEvent'])",
+      "fix_patch": "--- a/fastapi/openapi/utils.py\n+++ b/fastapi/openapi/utils.py\n@@ -377,20 +377,26 @@\n                     operation[\"requestBody\"] = request_body_oai\n             if route.callbacks:\n                 callbacks = {}\n-                for callback in route.callbacks:\n-                    if isinstance(callback, routing.APIRoute):\n+                for cb_context in routing.iter_route_contexts(route.callbacks):\n+                    api_callback = _get_api_route_for_openapi(cb_context)\n+                    if api_callback is not None:\n                         (\n                             cb_path,\n                             cb_security_schemes,\n                             cb_definitions,\n                         ) = get_openapi_path(\n-                            route=cast(routing._APIRouteLike, callback),\n+                            route=api_callback,\n                             operation_ids=operation_ids,\n                             model_name_map=model_name_map,\n                             field_mapping=field_mapping,\n                             separate_input_output_schemas=separate_input_output_schemas,\n                         )\n-                        callbacks[callback.name] = {callback.path: cb_path}\n+                        if cb_security_schemes:\n+                            security_schemes.update(cb_security_schemes)\n+                        if cb_definitions:\n+                            definitions.update(cb_definitions)\n+                        if cb_path and api_callback.path:\n+                            callbacks[api_callback.name] = {api_callback.path: cb_path}\n                 operation[\"callbacks\"] = callbacks\n             if route.status_code is not None:\n                 status_code = str(route.status_code)\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "SSE ServerSentEvent(data=BaseModel) ignores response_model_by_alias and response_model_exclude_* route configuration",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit d1fd422fd9c3 updated `_serialize_sse_item()` right next to `_serialize_data()`, but left `ServerSentEvent(data=BaseModel)` calling bare `item.data.model_dump_json()` (which defaults to `by_alias=False` in Pydantic v2) while bare yielded models and list-wrapped models in the exact same SSE stream serialize with `by_alias=True` and route exclusion flags.",
+      "token_distance_bridged": 527093,
+      "origin_commit": {
+        "sha": "d1fd422fd9c3b24b0e2bcf1cc89f1e7249b5fcd6",
+        "date": "2026-10-16",
+        "subject": "🐛 Fix non-finite float serialization in JSONL and SSE streams (#16509)",
+        "tok_offset": 786609,
+        "excerpt": "[COMMIT d1fd422fd9c3b24b0e2bcf1cc89f1e7249b5fcd6 | date=2026-10-16 | tok_offset=786609]\nSubject: 🐛 Fix non-finite float serialization in JSONL and SSE streams (#16509)\nAuthor: Sebastián Ramírez\n---\n fastapi/routing.py                     | 22 ++++++++-\n tests/test_stream_non_finite_floats.py | 89 ++++++++++++++++++++++++++++++++++\n 2 files changed, 109 insertions(+), 2 deletions(-)\n\ndiff --git a/fastapi/routing.py b/fastapi/routing.py\nindex 32c5cf104..f6a2d8c24 100644\n--- a/fastapi/routing.py\n+++ b/fastapi/routing.py\n@@ -5,6 +5,7 @@ import errno\n import functools\n import inspect\n import json\n+import math\n import os\n import stat\n import threading\n@@ -305,6 +306,17 @@ def _extract_endpoint_context(func: Any) -> EndpointContext:\n     return ctx\n \n \n+def _normalize_non_finite_floats(data: Any) -> Any:\n+    \"\"\"Replace non-finite values in JSON-compatible data, preserving dict keys.\"\"\"\n+    if"
+      },
+      "live_bug": {
+        "file": "fastapi/routing.py",
+        "lines": "583-608",
+        "tok_offset": 259516,
+        "code_excerpt": "                def _serialize_sse_item(item: Any) -> bytes:\n                    if isinstance(item, ServerSentEvent):\n                        # User controls the event structure.\n                        # Serialize the data payload if present.\n                        # For ServerSentEvent items we skip stream_item_field\n                        # validation (the user may mix types intentionally).\n                        if item.raw_data is not None:\n                            data_str: str | None = item.raw_data\n                        elif item.data is not None:\n                            if hasattr(item.data, \"model_dump_json\"):\n                                data_str = item.data.model_dump_json()\n                            else:\n                                data_str = json.dumps(\n                                    _normalize_non_finite_floats(\n                                        jsonable_encoder(item.data)\n                                    )\n                                )\n                        else:\n                            data_str = None\n                        return format_sse_event(\n                            data_str=data_str,\n                            event=item.event,\n                            id=item.id,\n                            retry=item.retry,\n                            comment=item.comment,\n                        )"
+      },
+      "repro_script_path": "data/repros/repro_fastapi__fastapi.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-3 REPRODUCED] Same SSE route serialized bare BaseModel as {'metricName': 'cpu'}, ServerSentEvent(data=BaseModel) as {'internal_metric': 'mem', 'optional_note': None} (by_alias & exclude_none lost!), and ServerSentEvent(data=[BaseModel]) as [{'metricName': 'disk', 'optional_note': None}]",
+      "fix_patch": "--- a/fastapi/routing.py\n+++ b/fastapi/routing.py\n@@ -589,12 +589,27 @@\n                         if item.raw_data is not None:\n                             data_str: str | None = item.raw_data\n                         elif item.data is not None:\n-                            if hasattr(item.data, \"model_dump_json\"):\n-                                data_str = item.data.model_dump_json()\n+                            if hasattr(item.data, \"model_dump\"):\n+                                dumped = item.data.model_dump(\n+                                    mode=\"json\",\n+                                    by_alias=response_model_by_alias,\n+                                    exclude_unset=response_model_exclude_unset,\n+                                    exclude_defaults=response_model_exclude_defaults,\n+                                    exclude_none=response_model_exclude_none,\n+                                )\n+                                data_str = json.dumps(\n+                                    _normalize_non_finite_floats(dumped)\n+                                )\n                             else:\n                                 data_str = json.dumps(\n                                     _normalize_non_finite_floats(\n-                                        jsonable_encoder(item.data)\n+                                        jsonable_encoder(\n+                                            item.data,\n+                                            by_alias=response_model_by_alias,\n+                                            exclude_unset=response_model_exclude_unset,\n+                                            exclude_defaults=response_model_exclude_defaults,\n+                                            exclude_none=response_model_exclude_none,\n+                                        )\n                                     )\n                                 )\n                         else:\n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "Public format_sse_event() omits single-line and NUL validation on event and id fields, enabling SSE frame injection",
+      "severity": "medium",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit 0f3e7bd682a8 hardened `_split_sse_lines()` for `data_str` and `comment` in `format_sse_event()` assuming `ServerSentEvent` had already validated `event` and `id`, missing that `format_sse_event()` is a public documented helper in `fastapi.sse` whose unvalidated `f'event: {event}'` and `f'id: {id}'` lines allow CRLF/newline frame splitting and NUL injection.",
+      "token_distance_bridged": 641818,
+      "origin_commit": {
+        "sha": "0f3e7bd682a81488919227f2b5f1f7de1718ecdd",
+        "date": "2026-07-28",
+        "subject": "🐛 Fix line splitting in `format_sse_event` to comply with SSE spec (#15515)",
+        "tok_offset": 995200,
+        "excerpt": "+    # Split on SSE-spec line terminators only (\\n, \\r\\n, \\r), preserving\n+    # trailing empty strings.\n+    return value.replace(\"\\r\\n\", \"\\n\").replace(\"\\r\", \"\\n\").split(\"\\n\")\n+\n+\n def format_sse_event(\n     *,\n     data_str: Annotated[\n@@ -206,14 +212,14 @@ def format_sse_event(\n     lines: list[str] = []\n \n     if comment is not None:\n-        for line in comment.splitlines():\n+        for line in _split_sse_lines(comment):\n             lines.append(f\": {line}\")\n \n     if event is not None:\n         lines.append(f\"event: {event}\")\n \n     if data_str is not None:\n-        for line in data_str.splitlines():\n+        for line in _split_sse_lines(data_str):\n             lines.append(f\"data: {line}\")\n \n     if id is not None:\ndiff --git a/tests/test_sse.py b/tests/test_sse.py\nindex fdc856142..e466cc0f7 100644\n--- a/tests/test_sse.py\n+++ b/tests/test_sse.py\n@@ -6,7 +6,7 @@ import fastapi.ro"
+      },
+      "live_bug": {
+        "file": "fastapi/sse.py",
+        "lines": "212-234",
+        "tok_offset": 353382,
+        "code_excerpt": "    lines: list[str] = []\n\n    if comment is not None:\n        for line in _split_sse_lines(comment):\n            lines.append(f\": {line}\")\n\n    if event is not None:\n        lines.append(f\"event: {event}\")\n\n    if data_str is not None:\n        for line in _split_sse_lines(data_str):\n            lines.append(f\"data: {line}\")\n\n    if id is not None:\n        lines.append(f\"id: {id}\")\n\n    if retry is not None:\n        lines.append(f\"retry: {retry}\")\n\n    lines.append(\"\")\n    lines.append(\"\")\n    return \"\\n\".join(lines).encode(\"utf-8\")\n"
+      },
+      "repro_script_path": "data/repros/repro_fastapi__fastapi.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-4 REPRODUCED] Single format_sse_event() call emitted 2 distinct SSE frames and NUL byte in id: b'event: update\\ndata: injected_payload\\n\\nevent: spoofed\\ndata: legit\\nid: 42\\x00corrupt\\nretry: 1\\n\\n'",
+      "fix_patch": "--- a/fastapi/sse.py\n+++ b/fastapi/sse.py\n@@ -216,6 +216,7 @@\n             lines.append(f\": {line}\")\n \n     if event is not None:\n+        _check_event_single_line(event)\n         lines.append(f\"event: {event}\")\n \n     if data_str is not None:\n@@ -223,6 +224,7 @@\n             lines.append(f\"data: {line}\")\n \n     if id is not None:\n+        _check_id_valid(id)\n         lines.append(f\"id: {id}\")\n \n     if retry is not None:\n"
+    },
+    {
+      "id": "BUG-5",
+      "title": "jsonable_encoder ignores custom_encoder on Pydantic v2 BaseModel fields and crashes on arbitrary_types_allowed models",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit aadfcce76380 fixed option propagation on the `dict` branch of `jsonable_encoder`, while the adjacent `BaseModel` branch still calls `obj.model_dump(mode='json')` before `custom_encoder` can inspect field values and drops `custom_encoder` from its recursive call—a zombie assumption left over from Pydantic v1's `Config.json_encoders`.",
+      "token_distance_bridged": 805095,
+      "origin_commit": {
+        "sha": "aadfcce76380ab169fe172d5cda21722e53c4924",
+        "date": "2026-07-28",
+        "subject": "🐛 Fix `exclude_defaults` not propagated to dict keys and values in `jsonable_encoder` (#16043)",
+        "tok_offset": 1003134,
+        "excerpt": "2 files changed, 16 insertions(+)\n\ndiff --git a/fastapi/encoders.py b/fastapi/encoders.py\nindex c9f882d2b..e578768da 100644\n--- a/fastapi/encoders.py\n+++ b/fastapi/encoders.py\n@@ -299,6 +299,7 @@ def jsonable_encoder(\n                     key,\n                     by_alias=by_alias,\n                     exclude_unset=exclude_unset,\n+                    exclude_defaults=exclude_defaults,\n                     exclude_none=exclude_none,\n                     custom_encoder=custom_encoder,\n                     sqlalchemy_safe=sqlalchemy_safe,\n@@ -307,6 +308,7 @@ def jsonable_encoder(\n                     value,\n                     by_alias=by_alias,\n                     exclude_unset=exclude_unset,\n+                    exclude_defaults=exclude_defaults,\n                     exclude_none=exclude_none,\n                     custom_encoder=custom_encoder,\n                     sqlalchemy_safe=sq"
+      },
+      "live_bug": {
+        "file": "fastapi/encoders.py",
+        "lines": "243-258",
+        "tok_offset": 198039,
+        "code_excerpt": "    if isinstance(obj, BaseModel):\n        obj_dict = obj.model_dump(\n            mode=\"json\",\n            include=include,\n            exclude=exclude,\n            by_alias=by_alias,\n            exclude_unset=exclude_unset,\n            exclude_none=exclude_none,\n            exclude_defaults=exclude_defaults,\n        )\n        return jsonable_encoder(\n            obj_dict,\n            exclude_none=exclude_none,\n            exclude_defaults=exclude_defaults,\n            sqlalchemy_safe=sqlalchemy_safe,\n        )"
+      },
+      "repro_script_path": "data/repros/repro_fastapi__fastapi.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-5 REPRODUCED] dict custom_encoder -> {'created_at': 'CUSTOM_DT'} vs BaseModel custom_encoder -> {'created_at': '2026-06-15T09:30:00'} (ignored); arbitrary_types_allowed BaseModel with custom_encoder -> PydanticSerializationError: Unable to serialize unknown type: <class 'repro_fastapi__fastapi.OpaqueHandle'>",
+      "fix_patch": "--- a/fastapi/encoders.py\n+++ b/fastapi/encoders.py\n@@ -242,7 +242,7 @@\n         exclude = set(exclude)  # type: ignore[assignment]  # ty: ignore[invalid-assignment]\n     if isinstance(obj, BaseModel):\n         obj_dict = obj.model_dump(\n-            mode=\"json\",\n+            mode=\"python\" if custom_encoder else \"json\",\n             include=include,\n             exclude=exclude,\n             by_alias=by_alias,\n@@ -252,8 +252,11 @@\n         )\n         return jsonable_encoder(\n             obj_dict,\n+            by_alias=by_alias,\n+            exclude_unset=exclude_unset,\n             exclude_none=exclude_none,\n             exclude_defaults=exclude_defaults,\n+            custom_encoder=custom_encoder,\n             sqlalchemy_safe=sqlalchemy_safe,\n         )\n     if dataclasses.is_dataclass(obj):\n"
+    },
+    {
+      "id": "BUG-6",
+      "title": "OpenAPI path generation raises UnboundLocalError when custom Response subclass forwards **kwargs in __init__",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "`get_openapi_path()` assumes `inspect.signature(current_response_class.__init__)` always exposes an explicit integer `status_code` default (unlike runtime `e92a0dc3ce5e` which falls back cleanly to the response class), leaving `status_code` unbound on valid custom `Response` subclasses that delegate `**kwargs` to `super().__init__()`.",
+      "token_distance_bridged": 774355,
+      "origin_commit": {
+        "sha": "e92a0dc3ce5ecbebb8655dbe5465cb61d48f9fc0",
+        "date": "2026-07-28",
+        "subject": "🐛 Fix `status_code` being ignored for SSE and JSONL streaming endpoints (#15937)",
+        "tok_offset": 989819,
+        "excerpt": "[COMMIT e92a0dc3ce5ecbebb8655dbe5465cb61d48f9fc0 | date=2026-07-28 | tok_offset=989819]\nSubject: 🐛 Fix `status_code` being ignored for SSE and JSONL streaming endpoints (#15937)\nAuthor: Saurabh Vijay Salve\n---\n fastapi/routing.py               |  10 +-\n tests/test_stream_status_code.py | 452 +++++++++++++++++++++++++++++++++++++++\n 2 files changed, 460 insertions(+), 2 deletions(-)\n\ndiff --git a/fastapi/routing.py b/fastapi/routing.py\nindex 3ba83fc6d..529732267 100644\n--- a/fastapi/routing.py\n+++ b/fastapi/routing.py\n@@ -630,10 +630,13 @@ def get_request_handler(\n                     _sse_with_checkpoints(sse_receive_stream)\n                 )\n \n+                response_args = _build_response_args(\n+                    status_code=status_code, solved_result=solved_result\n+                )\n                 response = StreamingResponse(\n                     sse_stream_content,"
+      },
+      "live_bug": {
+        "file": "fastapi/openapi/utils.py",
+        "lines": "395-411",
+        "tok_offset": 215464,
+        "code_excerpt": "            if route.status_code is not None:\n                status_code = str(route.status_code)\n            else:\n                # It would probably make more sense for all response classes to have an\n                # explicit default status_code, and to extract it from them, instead of\n                # doing this inspection tricks, that would probably be in the future\n                # TODO: probably make status_code a default class attribute for all\n                # responses in Starlette\n                response_signature = inspect.signature(current_response_class.__init__)\n                status_code_param = response_signature.parameters.get(\"status_code\")\n                if status_code_param is not None:\n                    if isinstance(status_code_param.default, int):\n                        status_code = str(status_code_param.default)\n            operation.setdefault(\"responses\", {}).setdefault(status_code, {})[\n                \"description\"\n            ] = route.response_description\n            if is_body_allowed_for_status_code(route.status_code):"
+      },
+      "repro_script_path": "data/repros/repro_fastapi__fastapi.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-6 REPRODUCED] GET /feed.xml -> 200 ('<ok/>'), but app.openapi() crashed with UnboundLocalError: cannot access local variable 'status_code' where it is not associated with a value",
+      "fix_patch": "--- a/fastapi/openapi/utils.py\n+++ b/fastapi/openapi/utils.py\n@@ -392,19 +392,23 @@\n                         )\n                         callbacks[callback.name] = {callback.path: cb_path}\n                 operation[\"callbacks\"] = callbacks\n+            status_code = str(getattr(current_response_class, \"status_code\", 200) or 200)\n             if route.status_code is not None:\n                 status_code = str(route.status_code)\n             else:\n-                # It would probably make more sense for all response classes to have an\n-                # explicit default status_code, and to extract it from them, instead of\n-                # doing this inspection tricks, that would probably be in the future\n-                # TODO: probably make status_code a default class attribute for all\n-                # responses in Starlette\n-                response_signature = inspect.signature(current_response_class.__init__)\n-                status_code_param = response_signature.parameters.get(\"status_code\")\n-                if status_code_param is not None:\n-                    if isinstance(status_code_param.default, int):\n+                # Walk MRO __init__ signatures so subclasses forwarding **kwargs still\n+                # resolve an explicit status_code default before falling back to 200.\n+                for cls in current_response_class.__mro__:\n+                    if \"__init__\" not in cls.__dict__:\n+                        continue\n+                    status_code_param = inspect.signature(cls.__init__).parameters.get(\n+                        \"status_code\"\n+                    )\n+                    if status_code_param is not None and isinstance(\n+                        status_code_param.default, int\n+                    ):\n                         status_code = str(status_code_param.default)\n+                        break\n             operation.setdefault(\"responses\", {}).setdefault(status_code, {})[\n                 \"description\"\n             ] = route.response_description\n"
+    }
+  ]
+}

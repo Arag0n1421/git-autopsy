@@ -1,0 +1,173 @@
+{
+  "slug": "langchain__langgraph",
+  "repo": "langchain-ai/langgraph",
+  "repo_url": "https://github.com/langchain-ai/langgraph",
+  "head_sha": "4748a0f968a89d49985f1a5fdada93897e687afe",
+  "pack_stats": {
+    "prompt_tokens": 1062252,
+    "head_files": 248,
+    "commits_packed": 510,
+    "chars": 4249009
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1169698,
+    "cached_tokens": 0,
+    "uncached_tokens": 1169698,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 216374.2,
+    "total_ms": 216375.3,
+    "subq_cost_usd": 0.125162,
+    "dense_cost_usd": 2.339396
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1169137,
+    "cached_tokens": 1169024,
+    "uncached_tokens": 113,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 99.99,
+    "ttft_ms": 216733.7,
+    "total_ms": 216734.7,
+    "subq_cost_usd": 0.019894,
+    "dense_cost_usd": 2.338274
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.5765,
+    "state_corruption_risk": 0.7448,
+    "auth_or_validation_bypass_risk": 0.5369,
+    "race_or_lifecycle_risk": 0.7075,
+    "pregel_execution_loop_risk": 0.7582,
+    "checkpoint_serde_corruption_risk": 0.7212,
+    "subgraph_command_routing_risk": 0.6595,
+    "prebuilt_store_toolnode_risk": 0.6881
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "_msgpack_ext_hook_to_json omits EXT_DELTA_SNAPSHOT, silently erasing DeltaChannel snapshot blobs to None",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 5c18bde0f889 introduced EXT_DELTA_SNAPSHOT (ext code 7) and wired decoding into _create_msgpack_ext_hook(), while commit f3fe3a0cd74f later added EXT_TRANSCRIPT_REF (ext code 8) directly below it in both hooks. 128k/RAG misses that _msgpack_ext_hook_to_json() 700 lines below _msgpack_default() never added a branch for code 7, falling off the end of the function and silently turning every checkpointed DeltaChannel snapshot into None.",
+      "token_distance_bridged": 811393,
+      "origin_commit": {
+        "sha": "5c18bde0f889b7dd24965906fed8e091adf71a25",
+        "date": "2026-04-29",
+        "subject": "feat(langgraph): `DeltaChannel`: store sentinel in blobs, reconstruct from checkpoint_writes (#7586)",
+        "tok_offset": 1013070,
+        "excerpt": "Subject: feat(langgraph): `DeltaChannel`: store sentinel in blobs, reconstruct from checkpoint_writes (#7586)\nAuthor: Sydney Runkle\n---\n .gitignore                                         |   1 +\n .../langgraph/checkpoint/postgres/__init__.py      |  52 +-\n .../langgraph/checkpoint/postgres/aio.py           |  50 +-\n .../langgraph/checkpoint/postgres/base.py          | 138 ++++-\n libs/checkpoint-postgres/pyproject.toml            |   2 +-\n libs/checkpoint-postgres/tests/test_async.py       |  48 +-\n .../langgraph/checkpoint/base/__init__.py          | 129 ++++-\n .../langgraph/checkpoint/memory/__init__.py        | 120 +++-\n .../langgraph/checkpoint/serde/jsonplus.py         |  26 +-\n .../checkpoint/langgraph/checkpoint/serde/types.py |  34 ++\n libs/checkpoint/tests/test_jsonplus.py             |  12 +\n libs/checkpoint/tests/test_memory.py               | 347 +++++++++++-\n libs/langgraph/"
+      },
+      "live_bug": {
+        "file": "libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py",
+        "lines": "893-909",
+        "tok_offset": 201677,
+        "code_excerpt": "    elif code == EXT_NUMPY_ARRAY:\n        try:\n            import numpy as _np\n\n            dtype_str, shape, order, buf = ormsgpack.unpackb(\n                data,\n                ext_hook=_msgpack_ext_hook_to_json,\n                option=ormsgpack.OPT_NON_STR_KEYS,\n            )\n            arr = _np.frombuffer(buf, dtype=_np.dtype(dtype_str))\n            return arr.reshape(shape, order=order).tolist()\n        except Exception:\n            return\n    elif code == EXT_TRANSCRIPT_REF:\n        transcript_id, head = ormsgpack.unpackb(data)\n        return {\"transcript_id\": transcript_id, \"head\": head}\n\n"
+      },
+      "repro_script_path": "data/repros/repro_langchain__langgraph.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-1 REPRODUCED] _msgpack_ext_hook_to_json erased EXT_DELTA_SNAPSHOT checkpoint blob from _DeltaSnapshot(value=['seed', 'alpha', 'beta']) -> None",
+      "fix_patch": "--- a/libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py\n+++ b/libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py\n@@ -903,6 +903,15 @@\n             return arr.reshape(shape, order=order).tolist()\n         except Exception:\n             return\n+    elif code == EXT_DELTA_SNAPSHOT:\n+        try:\n+            return ormsgpack.unpackb(\n+                data,\n+                ext_hook=_msgpack_ext_hook_to_json,\n+                option=ormsgpack.OPT_NON_STR_KEYS,\n+            )\n+        except Exception:\n+            return\n     elif code == EXT_TRANSCRIPT_REF:\n         transcript_id, head = ormsgpack.unpackb(data)\n         return {\"transcript_id\": transcript_id, \"head\": head}\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "JsonPlusSerializer packs @dataclass init=False fields into EXT_CONSTRUCTOR_KW_ARGS and misencodes dataclass types, degrading restored state to plain dicts",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 93f5eaff21bc added _reconstruction_fallback() so failed msgpack constructor calls return raw tup[2] payloads instead of None. Bridging that commit across 610k tokens to _msgpack_default() reveals that dataclasses.is_dataclass(obj) neither excludes dataclass type objects nor filters `if field.init`, causing any @dataclass state with computed field(init=False) attributes to fail cls(**kwargs) with TypeError and silently mutate into a raw dict on checkpoint load.",
+      "token_distance_bridged": 610444,
+      "origin_commit": {
+        "sha": "93f5eaff21bcc183044b0980a8844b9b7a1275a8",
+        "date": "2026-10-08",
+        "subject": "fix(checkpoint): keep serialized data when an object can't be rebuilt (#9251)",
+        "tok_offset": 808412,
+        "excerpt": "Subject: fix(checkpoint): keep serialized data when an object can't be rebuilt (#9251)\nAuthor: Elior Nataf Lackritz\n---\n .../langgraph/checkpoint/serde/jsonplus.py         | 42 ++++++++++++---\n libs/checkpoint/tests/test_jsonplus.py             | 61 ++++++++++++++++++++++\n 2 files changed, 95 insertions(+), 8 deletions(-)\n\ndiff --git a/libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py b/libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py\nindex abd03f1ca..b01b5611e 100644\n--- a/libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py\n+++ b/libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py\n@@ -55,6 +55,7 @@ logger = logging.getLogger(__name__)\n _MAX_WARNED_TYPES = 1000\n _warned_unregistered_types: set[tuple[str, str]] = set()\n _warned_blocked_types: set[tuple[str, str]] = set()\n+_warned_unreconstructable_types: set[tuple[str, str]] = set()\n \n \n def _is_safe_json_type(id_list: li"
+      },
+      "live_bug": {
+        "file": "libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py",
+        "lines": "549-563",
+        "tok_offset": 197968,
+        "code_excerpt": "    elif dataclasses.is_dataclass(obj):\n        # doesn't use dataclasses.asdict to avoid deepcopy and recursion\n        return ormsgpack.Ext(\n            EXT_CONSTRUCTOR_KW_ARGS,\n            _msgpack_enc(\n                (\n                    obj.__class__.__module__,\n                    obj.__class__.__name__,\n                    {\n                        field.name: getattr(obj, field.name)\n                        for field in dataclasses.fields(obj)\n                    },\n                ),\n            ),\n        )\n"
+      },
+      "repro_script_path": "data/repros/repro_langchain__langgraph.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-2 REPRODUCED] ComputedStepMetrics(raw_count=7) degraded across checkpoint serde to dict {'raw_count': 7, 'doubled': 14}; DefaultedConfigClass type misencoded as msgpack -> {'host': 'localhost'}",
+      "fix_patch": "--- a/libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py\n+++ b/libs/checkpoint/langgraph/checkpoint/serde/jsonplus.py\n@@ -546,8 +546,9 @@\n                 (obj.__class__.__module__, obj.__class__.__name__, args),\n             ),\n         )\n-    elif dataclasses.is_dataclass(obj):\n-        # doesn't use dataclasses.asdict to avoid deepcopy and recursion\n+    elif dataclasses.is_dataclass(obj) and not isinstance(obj, type):\n+        # doesn't use dataclasses.asdict to avoid deepcopy and recursion;\n+        # exclude init=False fields so EXT_CONSTRUCTOR_KW_ARGS can invoke __init__\n         return ormsgpack.Ext(\n             EXT_CONSTRUCTOR_KW_ARGS,\n             _msgpack_enc(\n@@ -557,6 +558,7 @@\n                     {\n                         field.name: getattr(obj, field.name)\n                         for field in dataclasses.fields(obj)\n+                        if field.init\n                     },\n                 ),\n             ),\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "BinaryOperatorAggregate.update and _update_indexed bypass _get_overwrite when self.value is MISSING, leaking raw Overwrite wrappers into state",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit a4d4b8002334 introduced _IndexedMessageCache and _update_indexed() in binop.py, duplicating the legacy `if self.value is MISSING: self.value = values[0]` bootstrap ahead of the `_get_overwrite(value)` loop. For non-instantiable channel types—including LangGraph's own Union-typed `Annotated[Messages, add_messages]`—an initial `Overwrite(...)` is stored verbatim as an un-unwrapped `Overwrite` instance in graph state and fails to set `seen_overwrite = True`, bypassing the duplicate-Overwrite superstep guard.",
+      "token_distance_bridged": 213863,
+      "origin_commit": {
+        "sha": "a4d4b8002334009a48d2f1246e552a5bc042eb91",
+        "date": "2026-12-09",
+        "subject": "perf(langgraph): maintain message ID index across supersteps (#10071)",
+        "tok_offset": 642774,
+        "excerpt": "Subject: perf(langgraph): maintain message ID index across supersteps (#10071)\nAuthor: Elior Nataf Lackritz\n---\n libs/langgraph/langgraph/channels/binop.py      | 159 +++++++-\n libs/langgraph/langgraph/channels/delta.py      |  45 ++-\n libs/langgraph/langgraph/graph/message.py       | 191 +++++++++-\n libs/langgraph/langgraph/pregel/_messages.py    | 187 +++++++--\n libs/langgraph/tests/test_add_messages_index.py | 482 ++++++++++++++++++++++++\n 5 files changed, 1017 insertions(+), 47 deletions(-)\n\ndiff --git a/libs/langgraph/langgraph/channels/binop.py b/libs/langgraph/langgraph/channels/binop.py\nindex f92cdb7a0..5dab8f0e7 100644\n--- a/libs/langgraph/langgraph/channels/binop.py\n+++ b/libs/langgraph/langgraph/channels/binop.py\n@@ -1,5 +1,6 @@\n import collections.abc\n from collections.abc import Callable, Sequence\n+from functools import partial\n from typing import Any, Generic, NotRequired,"
+      },
+      "live_bug": {
+        "file": "libs/langgraph/langgraph/channels/binop.py",
+        "lines": "226-285",
+        "tok_offset": 428911,
+        "code_excerpt": "    def update(self, values: Sequence[Value]) -> bool:\n        if not values:\n            return False\n        if self._idx is not None:\n            return self._update_indexed(values)\n        if self.value is MISSING:\n            self.value = values[0]\n            values = values[1:]\n        seen_overwrite: bool = False\n        for value in values:\n            is_overwrite, overwrite_value = _get_overwrite(value)\n            if is_overwrite:\n                if seen_overwrite:\n                    msg = create_error_message(\n                        message=\"Can receive only one Overwrite value per super-step.\",\n                        error_code=ErrorCode.INVALID_CONCURRENT_GRAPH_UPDATE,\n                    )\n                    raise InvalidUpdateError(msg)\n                self.value = overwrite_value\n                seen_overwrite = True\n                continue\n            if not seen_overwrite:\n                self.value = self.operator(self.value, value)\n        return True\n\n    def _update_indexed(self, values: Sequence[Value]) -> bool:\n        cache = self._idx\n        assert cache is not None\n        if self.value is MISSING:\n            self.value = values[0]\n            values = values[1:]\n            cache.invalidate()\n            if not values:\n                return True\n        seen_overwrite = False\n        prepared = False\n        cached: tuple[list[Any], dict[str, int], set[int]] | None = None\n        merged: list[Any] | None = None\n        index: dict[str, int] | None = None\n        obj_ids: set[int] | None = None\n        try:\n            for value in values:\n                is_overwrite, overwrite_value = _get_overwrite(value)\n                if is_overwrite:\n                    if seen_overwrite:\n                        msg = create_error_message(\n                            message=\"Can receive only one Overwrite value per super-step.\",\n                            error_code=ErrorCode.INVALID_CONCURRENT_GRAPH_UPDATE,\n                        )\n                        raise InvalidUpdateError(msg)\n                    self.value = overwrite_value\n                    seen_overwrite = True\n                    cached = None\n                    merged = None\n                    index = None\n                    obj_ids = None\n                    continue\n                if seen_overwrite:\n                    continue\n                if not prepared:\n"
+      },
+      "repro_script_path": "data/repros/repro_langchain__langgraph.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-3 REPRODUCED] Annotated[Messages, add_messages] leaked raw Overwrite into state: Overwrite; non-indexed channel stored Overwrite(value=_NonDefaultBox(42), type='__overwrite__') and bypassed duplicate-Overwrite guard",
+      "fix_patch": "--- a/libs/langgraph/langgraph/channels/binop.py\n+++ b/libs/langgraph/langgraph/channels/binop.py\n@@ -228,10 +228,15 @@\n             return False\n         if self._idx is not None:\n             return self._update_indexed(values)\n+        seen_overwrite: bool = False\n         if self.value is MISSING:\n-            self.value = values[0]\n+            is_overwrite, overwrite_value = _get_overwrite(values[0])\n+            if is_overwrite:\n+                self.value = overwrite_value\n+                seen_overwrite = True\n+            else:\n+                self.value = values[0]\n             values = values[1:]\n-        seen_overwrite: bool = False\n         for value in values:\n             is_overwrite, overwrite_value = _get_overwrite(value)\n             if is_overwrite:\n@@ -251,13 +256,18 @@\n     def _update_indexed(self, values: Sequence[Value]) -> bool:\n         cache = self._idx\n         assert cache is not None\n+        seen_overwrite = False\n         if self.value is MISSING:\n-            self.value = values[0]\n+            is_overwrite, overwrite_value = _get_overwrite(values[0])\n+            if is_overwrite:\n+                self.value = overwrite_value\n+                seen_overwrite = True\n+            else:\n+                self.value = values[0]\n             values = values[1:]\n             cache.invalidate()\n             if not values:\n                 return True\n-        seen_overwrite = False\n         prepared = False\n         cached: tuple[list[Any], dict[str, int], set[int]] | None = None\n         merged: list[Any] | None = None\n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "TranscriptChannel._reduce skips message coercion on Overwrite, crashing StateGraph with InvalidUpdateError on dict messages even with valid IDs",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 733613272e5e changed pregel/_messages.py (_add_messages_item) so dict inputs in `add=True` channels stay plain dicts with stamped `'id'` keys rather than converting to BaseMessage. Eight days later, commit 897b78b92a68 routed TranscriptChannel through that same `add=True` branch, missing that `TranscriptChannel._reduce` assigns `value = overwrite` without calling `_coerce_to_messages`, so `TranscriptChannel.update` checks `getattr(dict_msg, 'id', None)` and raises InvalidUpdateError on valid dict messages.",
+      "token_distance_bridged": 193689,
+      "origin_commit": {
+        "sha": "897b78b92a6895d96f128ecc1d0597361785a78b",
+        "date": "2026-12-10",
+        "subject": "feat(langgraph): wire TranscriptChannel into Pregel (#10097)",
+        "tok_offset": 635190,
+        "excerpt": "Subject: feat(langgraph): wire TranscriptChannel into Pregel (#10097)\nAuthor: Elior Nataf Lackritz\n---\n libs/langgraph/langgraph/channels/transcript.py |   4 +-\n libs/langgraph/langgraph/pregel/_checkpoint.py  |  63 +++-\n libs/langgraph/langgraph/pregel/_loop.py        |   2 +\n libs/langgraph/langgraph/pregel/_messages.py    |  13 +-\n libs/langgraph/tests/test_pregel_transcript.py  | 392 ++++++++++++++++++++++++\n 5 files changed, 469 insertions(+), 5 deletions(-)\n\ndiff --git a/libs/langgraph/langgraph/channels/transcript.py b/libs/langgraph/langgraph/channels/transcript.py\nindex 885e091c1..eeb8abf3f 100644\n--- a/libs/langgraph/langgraph/channels/transcript.py\n+++ b/libs/langgraph/langgraph/channels/transcript.py\n@@ -32,9 +32,7 @@ class TranscriptChannel(BaseChannel[list, Any, Any]):\n     !!! warning \"Beta\"\n \n         `TranscriptChannel` is in beta and its API may change in future\n-"
+      },
+      "live_bug": {
+        "file": "libs/langgraph/langgraph/channels/transcript.py",
+        "lines": "367-387",
+        "tok_offset": 441501,
+        "code_excerpt": "def _reduce(value: Any, values: Sequence[Any]) -> Any:\n    \"\"\"Apply one step's writes the way `BinaryOperatorAggregate(add_messages)` does.\"\"\"\n    # Imported here so this module does not import the graph and Pregel\n    # modules, which import channels.\n    from langgraph.graph.message import add_messages\n\n    seen_overwrite = False\n    for v in values:\n        is_overwrite, overwrite = _get_overwrite(v)\n        if is_overwrite:\n            if seen_overwrite:\n                msg = create_error_message(\n                    message=\"Can receive only one Overwrite value per super-step.\",\n                    error_code=ErrorCode.INVALID_CONCURRENT_GRAPH_UPDATE,\n                )\n                raise InvalidUpdateError(msg)\n            value = overwrite\n            seen_overwrite = True\n        elif not seen_overwrite:\n            value = add_messages(value, v)\n    return value\n"
+      },
+      "repro_script_path": "data/repros/repro_langchain__langgraph.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-4 REPRODUCED] TranscriptChannel Overwrite with dict message crashed: InvalidUpdateError: Channel 'messages' needs a non-empty string id on every message, got {'role': 'user', 'content': 'fresh start', 'id': 'msg-1'}",
+      "fix_patch": "--- a/libs/langgraph/langgraph/channels/transcript.py\n+++ b/libs/langgraph/langgraph/channels/transcript.py\n@@ -368,7 +368,7 @@\n     \"\"\"Apply one step's writes the way `BinaryOperatorAggregate(add_messages)` does.\"\"\"\n     # Imported here so this module does not import the graph and Pregel\n     # modules, which import channels.\n-    from langgraph.graph.message import add_messages\n+    from langgraph.graph.message import _coerce_to_messages, add_messages\n \n     seen_overwrite = False\n     for v in values:\n@@ -380,7 +380,11 @@\n                     error_code=ErrorCode.INVALID_CONCURRENT_GRAPH_UPDATE,\n                 )\n                 raise InvalidUpdateError(msg)\n-            value = overwrite\n+            value = (\n+                _coerce_to_messages(overwrite)\n+                if isinstance(overwrite, list)\n+                else overwrite\n+            )\n             seen_overwrite = True\n         elif not seen_overwrite:\n             value = add_messages(value, v)\n"
+    },
+    {
+      "id": "BUG-5",
+      "title": "InMemoryStore retains zombie vector embeddings across overwrites, crashes $gt/$lt filters on missing keys, and returns [] on negative-offset slices",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit cd95887ec5e3 added a `min(op.offset, op.limit) >= 0` guard in InMemoryStore._filter_items specifically to preserve negative-bound scans, missing that `_batch_search` slices `candidates[op.offset : op.offset + op.limit]` which evaluates `candidates[-2:0] == []` when `offset = -limit`. In the same module, `_apply_put_ops` only purges `self._vectors[namespace][key]` on deletes (`op.value is None`) rather than overwrites—leaving stale field embeddings active—and `_apply_operator` calls `float(None)` on missing keys.",
+      "token_distance_bridged": 475172,
+      "origin_commit": {
+        "sha": "cd95887ec5e368f12555fd91a0edad0e179e3f43",
+        "date": "2026-11-12",
+        "subject": "perf(checkpoint): stop InMemoryStore search at the requested page (#9633)",
+        "tok_offset": 703171,
+        "excerpt": "Subject: perf(checkpoint): stop InMemoryStore search at the requested page (#9633)\nAuthor: Elior Nataf Lackritz\n---\n libs/checkpoint/langgraph/store/memory/__init__.py | 19 ++++++++---\n libs/checkpoint/tests/test_store.py                | 37 ++++++++++++++++++++++\n 2 files changed, 51 insertions(+), 5 deletions(-)\n\ndiff --git a/libs/checkpoint/langgraph/store/memory/__init__.py b/libs/checkpoint/langgraph/store/memory/__init__.py\nindex 6ac8a392a..d913bcf6d 100644\n--- a/libs/checkpoint/langgraph/store/memory/__init__.py\n+++ b/libs/checkpoint/langgraph/store/memory/__init__.py\n@@ -248,13 +248,20 @@ class InMemoryStore(BaseStore):\n                 for key, filter_value in op.filter.items()\n             )\n \n+        # Without a filter or a query embedding, the caller keeps only\n+        # filtered[offset:offset + limit], so stop collecting there. Negative\n+        # bounds keep the full scan"
+      },
+      "live_bug": {
+        "file": "libs/checkpoint/langgraph/store/memory/__init__.py",
+        "lines": "214-234",
+        "tok_offset": 227999,
+        "code_excerpt": "        to_embed = self._extract_texts(put_ops)\n        if to_embed and self.index_config and self.embeddings:\n            embeddings = self.embeddings.embed_documents(list(to_embed))\n            self._insertinmem_store(to_embed, embeddings)\n        self._apply_put_ops(put_ops)\n        return results\n\n    async def abatch(self, ops: Iterable[Op]) -> list[Result]:\n        # The batch/abatch methods are treated as internal.\n        # Users should access via put/search/get/list_namespaces/etc.\n        results, put_ops, search_ops = self._prepare_ops(ops)\n        if search_ops:\n            queryinmem_store = await self._aembed_search_queries(search_ops)\n            self._batch_search(search_ops, queryinmem_store, results)\n\n        to_embed = self._extract_texts(put_ops)\n        if to_embed and self.index_config and self.embeddings:\n            embeddings = await self.embeddings.aembed_documents(list(to_embed))\n            self._insertinmem_store(to_embed, embeddings)\n        self._apply_put_ops(put_ops)\n        return results\n"
+      },
+      "repro_script_path": "data/repros/repro_langchain__langgraph.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-5 REPRODUCED] Overwritten item {'new_field': 'golang'} matched query='rust' with zombie score=1.0; filter={'age': {'$gt': 18}} raised TypeError: float() argument must be a string or a real number, not 'NoneType'; search(offset=-2, limit=2) returned []",
+      "fix_patch": "--- a/libs/checkpoint/langgraph/store/memory/__init__.py\n+++ b/libs/checkpoint/langgraph/store/memory/__init__.py\n@@ -211,11 +211,11 @@\n             queryinmem_store = self._embed_search_queries(search_ops)\n             self._batch_search(search_ops, queryinmem_store, results)\n \n+        self._apply_put_ops(put_ops)\n         to_embed = self._extract_texts(put_ops)\n         if to_embed and self.index_config and self.embeddings:\n             embeddings = self.embeddings.embed_documents(list(to_embed))\n             self._insertinmem_store(to_embed, embeddings)\n-        self._apply_put_ops(put_ops)\n         return results\n \n     async def abatch(self, ops: Iterable[Op]) -> list[Result]:\n@@ -226,11 +226,11 @@\n             queryinmem_store = await self._aembed_search_queries(search_ops)\n             self._batch_search(search_ops, queryinmem_store, results)\n \n+        self._apply_put_ops(put_ops)\n         to_embed = self._extract_texts(put_ops)\n         if to_embed and self.index_config and self.embeddings:\n             embeddings = await self.embeddings.aembed_documents(list(to_embed))\n             self._insertinmem_store(to_embed, embeddings)\n-        self._apply_put_ops(put_ops)\n         return results\n \n     # Helpers\n@@ -370,6 +370,8 @@\n                     for score, item in kept\n                 ]\n             else:\n+                end = op.offset + op.limit\n+                stop_idx = None if op.offset < 0 and end == 0 else end\n                 results[i] = [\n                     SearchItem(\n                         namespace=item.namespace,\n@@ -378,7 +380,7 @@\n                         created_at=item.created_at,\n                         updated_at=item.updated_at,\n                     )\n-                    for (item, _) in candidates[op.offset : op.offset + op.limit]\n+                    for (item, _) in candidates[op.offset : stop_idx]\n                 ]\n \n     def _prepare_ops(\n@@ -412,9 +414,9 @@\n \n     def _apply_put_ops(self, put_ops: dict[tuple[tuple[str, ...], str], PutOp]) -> None:\n         for (namespace, key), op in put_ops.items():\n+            self._vectors[namespace].pop(key, None)\n             if op.value is None:\n                 self._data[namespace].pop(key, None)\n-                self._vectors[namespace].pop(key, None)\n             else:\n                 self._data[namespace][key] = Item(\n                     value=dict(op.value),\n@@ -587,14 +589,17 @@\n     \"\"\"Apply a comparison operator, matching PostgreSQL's JSONB behavior.\"\"\"\n     if operator == \"$eq\":\n         return value == op_value\n-    elif operator == \"$gt\":\n-        return float(value) > float(op_value)\n-    elif operator == \"$gte\":\n-        return float(value) >= float(op_value)\n-    elif operator == \"$lt\":\n-        return float(value) < float(op_value)\n-    elif operator == \"$lte\":\n-        return float(value) <= float(op_value)\n+    elif operator in (\"$gt\", \"$gte\", \"$lt\", \"$lte\"):\n+        if value is None or op_value is None:\n+            return False\n+        lhs, rhs = float(value), float(op_value)\n+        if operator == \"$gt\":\n+            return lhs > rhs\n+        if operator == \"$gte\":\n+            return lhs >= rhs\n+        if operator == \"$lt\":\n+            return lhs < rhs\n+        return lhs <= rhs\n     elif operator == \"$ne\":\n         return value != op_value\n     else:\n"
+    }
+  ]
+}

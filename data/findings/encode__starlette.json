@@ -1,0 +1,148 @@
+{
+  "slug": "encode__starlette",
+  "repo": "encode/starlette",
+  "repo_url": "https://github.com/encode/starlette",
+  "head_sha": "2cbdcfb54fa54032862ba05df12b2921c897118b",
+  "pack_stats": {
+    "prompt_tokens": 1674635,
+    "head_files": 146,
+    "commits_packed": 1712,
+    "chars": 6698540
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1919611,
+    "cached_tokens": 0,
+    "uncached_tokens": 1919611,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 265408.2,
+    "total_ms": 265408.9,
+    "subq_cost_usd": 0.200153,
+    "dense_cost_usd": 3.839222
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1919361,
+    "cached_tokens": 1918848,
+    "uncached_tokens": 513,
+    "completion_tokens": 7506,
+    "reasoning_tokens": 7130,
+    "cache_hit_pct": 99.97,
+    "ttft_ms": 103721.0,
+    "total_ms": 107624.3,
+    "subq_cost_usd": 0.022993,
+    "dense_cost_usd": 3.838722
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.4958,
+    "state_corruption_risk": 0.362,
+    "auth_or_validation_bypass_risk": 0.5829,
+    "race_or_lifecycle_risk": 0.5461,
+    "routing_mount_invariant_risk": 0.564,
+    "middleware_lifecycle_risk": 0.6448,
+    "datastructures_headers_parsing_risk": 0.5855,
+    "responses_staticfiles_range_risk": 0.6555
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "URLPath omit '?' and '#' delimiter escaping from commit 3214cd06, enabling path truncation and query/fragment injection in url_path_for() and Request.url_for()",
+      "severity": "high",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit 3214cd069e1b hardened `URL.__init__(scope=...)` by escaping `?`, `#`, and `\\\\` in raw paths, but updated `URLPath.__new__` in the same file to escape only `\\\\` and leading `//`. Chunked RAG misses the cross-module invariant across `Convertor.to_string()` (which returns raw unencoded strings), `Router.url_path_for()`, `URLPath.make_absolute_url()`, and `Request.url_for()`, where unescaped `?` and `#` truncate the generated URL path and inject query/fragment components.",
+      "token_distance_bridged": 341223,
+      "origin_commit": {
+        "sha": "3214cd069e1b3c11628d172df387ded973934db2",
+        "date": "2026-10-17",
+        "subject": "Escape path delimiters and leading `//` when building URLs (#3671)",
+        "tok_offset": 359787,
+        "excerpt": "Subject: Escape path delimiters and leading `//` when building URLs (#3671)\nAuthor: Marcelo Trylesinski\n---\n starlette/datastructures.py  |  9 ++++++++-\n tests/test_datastructures.py | 16 ++++++++++++++++\n tests/test_routing.py        |  6 ++++++\n 3 files changed, 30 insertions(+), 1 deletion(-)\n\ndiff --git a/starlette/datastructures.py b/starlette/datastructures.py\nindex 662370b1..96c0047b 100644\n--- a/starlette/datastructures.py\n+++ b/starlette/datastructures.py\n@@ -35,7 +35,7 @@ class URL:\n             assert not components, 'Cannot set both \"scope\" and \"**components\".'\n             scheme = scope.get(\"scheme\", \"http\")\n             server = scope.get(\"server\", None)\n-            path = scope[\"path\"]\n+            path = scope[\"path\"].replace(\"?\", \"%3F\").replace(\"#\", \"%23\").replace(\"\\\\\", \"%5C\")\n             query_string = scope.get(\"query_string\", b\"\")\n \n             host_header = None\n"
+      },
+      "live_bug": {
+        "file": "starlette/datastructures.py",
+        "lines": "195-227",
+        "tok_offset": 18564,
+        "code_excerpt": "class URLPath(str):\n    \"\"\"\n    A URL path string that may also hold an associated protocol and/or host.\n    Used by the routing to return `url_path_for` matches.\n    \"\"\"\n\n    def __new__(cls, path: str, protocol: Literal[\"http\", \"websocket\", \"\"] = \"\", host: str = \"\") -> URLPath:\n        assert protocol in (\"http\", \"websocket\", \"\")\n        path = path.replace(\"\\\\\", \"%5C\")\n        if path.startswith(\"//\"):\n            # A leading `//` would be parsed as the authority.\n            path = \"/%2F\" + path[2:]\n        return str.__new__(cls, path)\n\n    def __init__(self, path: str, protocol: Literal[\"http\", \"websocket\", \"\"] = \"\", host: str = \"\") -> None:\n        self.protocol = protocol\n        self.host = host\n\n    def make_absolute_url(self, base_url: str | URL) -> URL:\n        if isinstance(base_url, str):\n            base_url = URL(base_url)\n        if self.protocol:\n            scheme = {\n                \"http\": {True: \"https\", False: \"http\"},\n                \"websocket\": {True: \"wss\", False: \"ws\"},\n            }[self.protocol][base_url.is_secure]\n        else:\n            scheme = base_url.scheme\n\n        netloc = self.host or base_url.netloc\n        path = base_url.path.rstrip(\"/\") + str(self)\n        return URL(scheme=scheme, netloc=netloc, path=path)\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__starlette.py",
+      "repro_verified": true,
+      "repro_stdout": "[REPRODUCED] BUG-1: url_path_for('item_detail', item_id='doc?admin=true#frag') -> '/items/doc?admin=true#frag'; Request.url_for() / make_absolute_url() truncated path='/items/doc' and injected query='admin=true', fragment='frag' (whereas URL(scope=...) escaped to '/items/doc%3Fadmin=true%23frag')",
+      "fix_patch": "--- a/starlette/datastructures.py\n+++ b/starlette/datastructures.py\n@@ -200,7 +200,7 @@\n \n     def __new__(cls, path: str, protocol: Literal[\"http\", \"websocket\", \"\"] = \"\", host: str = \"\") -> URLPath:\n         assert protocol in (\"http\", \"websocket\", \"\")\n-        path = path.replace(\"\\\\\", \"%5C\")\n+        path = path.replace(\"?\", \"%3F\").replace(\"#\", \"%23\").replace(\"\\\\\", \"%5C\")\n         if path.startswith(\"//\"):\n             # A leading `//` would be parsed as the authority.\n             path = \"/%2F\" + path[2:]\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "GZipMiddleware and BaseHTTPMiddleware pass ASGI tuple response headers directly to MutableHeaders(raw=...), crashing with AttributeError on header mutation",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 9aa0db4bff22 (920k+ tokens earlier in history) fixed `Headers.__init__(scope=...)` to coerce non-list ASGI header iterables (such as tuples) via `list(scope['headers'])`, which `CORSMiddleware` and `SessionMiddleware` use via `MutableHeaders(scope=message)`. Distant callers `GZipMiddleware` (`gzip.py:139,155`) and `BaseHTTPMiddleware` (`base.py:197`, revisited in commit 41144325) instead route `http.response.start` headers through `MutableHeaders(raw=...)`, leaving tuple containers uncoerced and crashing on `.append()` / `__setitem__()`.",
+      "token_distance_bridged": 893221,
+      "origin_commit": {
+        "sha": "9aa0db4bff2220ae8cfbc54c11fbf65737577009",
+        "date": "2022-10-21",
+        "subject": "Make sure MutableHeaders._list is actually a list (#1917)",
+        "tok_offset": 934769,
+        "excerpt": "Subject: Make sure MutableHeaders._list is actually a list (#1917)\nAuthor: Adrian Garcia Badaracco\n---\n starlette/datastructures.py  |  6 ++++--\n tests/test_datastructures.py | 10 ++++++++++\n 2 files changed, 14 insertions(+), 2 deletions(-)\n\ndiff --git a/starlette/datastructures.py b/starlette/datastructures.py\nindex 02d555b1..096ad210 100644\n--- a/starlette/datastructures.py\n+++ b/starlette/datastructures.py\n@@ -508,7 +508,7 @@ class Headers(typing.Mapping[str, str]):\n         self,\n         headers: typing.Optional[typing.Mapping[str, str]] = None,\n         raw: typing.Optional[typing.List[typing.Tuple[bytes, bytes]]] = None,\n-        scope: typing.Optional[typing.Mapping[str, typing.Any]] = None,\n+        scope: typing.Optional[typing.MutableMapping[str, typing.Any]] = None,\n     ) -> None:\n         self._list: typing.List[typing.Tuple[bytes, bytes]] = []\n         if headers is not N"
+      },
+      "live_bug": {
+        "file": "starlette/middleware/gzip.py",
+        "lines": "108-161",
+        "tok_offset": 41548,
+        "code_excerpt": "        if message_type == \"http.response.start\":\n            # Don't send the initial message until we've determined how to\n            # modify the outgoing headers correctly.\n            self.initial_message = message\n            message.setdefault(\"headers\", [])\n            headers = Headers(raw=self.initial_message[\"headers\"])\n            self.content_encoding_set = \"content-encoding\" in headers\n            self.partial_response = message[\"status\"] == 206\n            media_type = headers.get(\"content-type\", \"\").partition(\";\")[0].strip().lower()\n            media_types = {media_type, media_type.partition(\"/\")[0] + \"/*\"}\n            if media_type.startswith(\"application/grpc+\"):\n                media_types.add(\"application/grpc\")\n            self.content_type_is_excluded = not media_types.isdisjoint(self.exclude_content_types)\n            if self.content_encoding_set or self.partial_response or self.content_type_is_excluded:\n                await self.send(self.initial_message)\n        elif message_type in (\"http.response.body\", \"http.response.pathsend\") and (\n            self.content_encoding_set or self.partial_response or self.content_type_is_excluded\n        ):\n            await self.send(message)\n        elif message_type == \"http.response.body\" and not self.started:\n            self.started = True\n            body = message.get(\"body\", b\"\")\n            more_body = message.get(\"more_body\", False)\n            if len(body) < self.minimum_size and not more_body:\n                # Don't apply compression to small outgoing responses.\n                await self.send(self.initial_message)\n                await self.send(message)\n            elif not more_body:\n                # Standard response.\n                body = await self.apply_compression(body, more_body=False)\n\n                headers = MutableHeaders(raw=self.initial_message[\"headers\"])\n                headers.add_vary_header(\"Accept-Encoding\")\n                if body != message[\"body\"]:\n                    headers[\"Content-Encoding\"] = self.content_encoding\n                    if self.initial_message.get(\"trailers\", False):\n                        del headers[\"Content-Length\"]\n                    else:\n                        headers[\"Content-Length\"] = str(len(body))\n                    message[\"body\"] = body\n\n                await self.send(self.initial_message)\n                await self.send(message)\n            else:\n                # Initial body in streaming response.\n                body = await self.apply_compression(body, more_body=True)\n\n                headers = MutableHeaders(raw=self.initial_message[\"headers\"])\n                headers.add_vary_header(\"Accept-Encoding\")\n                if body != message[\"body\"]:\n                    headers[\"Content-Encoding\"] = self.content_encoding\n                    del headers[\"Content-Length\"]\n                    message[\"body\"] = body\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__starlette.py",
+      "repro_verified": true,
+      "repro_stdout": "[REPRODUCED] BUG-2: GZipMiddleware crashed with (AttributeError: 'tuple' object has no attribute 'append') and BaseHTTPMiddleware crashed with (AttributeError: 'tuple' object has no attribute 'append') on ASGI tuple response headers",
+      "fix_patch": "--- a/starlette/middleware/gzip.py\n+++ b/starlette/middleware/gzip.py\n@@ -110,7 +110,7 @@\n             # modify the outgoing headers correctly.\n             self.initial_message = message\n             message.setdefault(\"headers\", [])\n-            headers = Headers(raw=self.initial_message[\"headers\"])\n+            headers = Headers(scope=self.initial_message)\n             self.content_encoding_set = \"content-encoding\" in headers\n             self.partial_response = message[\"status\"] == 206\n             media_type = headers.get(\"content-type\", \"\").partition(\";\")[0].strip().lower()\n@@ -136,7 +136,7 @@\n                 # Standard response.\n                 body = await self.apply_compression(body, more_body=False)\n \n-                headers = MutableHeaders(raw=self.initial_message[\"headers\"])\n+                headers = MutableHeaders(scope=self.initial_message)\n                 headers.add_vary_header(\"Accept-Encoding\")\n                 if body != message[\"body\"]:\n                     headers[\"Content-Encoding\"] = self.content_encoding\n@@ -152,7 +152,7 @@\n                 # Initial body in streaming response.\n                 body = await self.apply_compression(body, more_body=True)\n \n-                headers = MutableHeaders(raw=self.initial_message[\"headers\"])\n+                headers = MutableHeaders(scope=self.initial_message)\n                 headers.add_vary_header(\"Accept-Encoding\")\n                 if body != message[\"body\"]:\n                     headers[\"Content-Encoding\"] = self.content_encoding\n--- a/starlette/middleware/base.py\n+++ b/starlette/middleware/base.py\n@@ -194,7 +194,7 @@\n                         break\n \n             response = _StreamingResponse(status_code=message[\"status\"], content=body_stream(), info=info)\n-            response.raw_headers = message.get(\"headers\", [])\n+            response.raw_headers = list(message.get(\"headers\", []))\n             return response\n \n         send_stream, recv_stream = anyio.create_memory_object_stream[Message]()\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "get_name() never unwraps functools.partial endpoints added in commit fe961dd2, naming every partial Route and WebSocketRoute 'partial' and colliding in url_path_for()",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit fe961dd22ca6 (over 1.14M tokens away in 2020, followed by 76cd611b in WebSocketRoute and 0f08970e in SchemaGenerator) added `while isinstance(endpoint, functools.partial)` unwrapping inside `Route.__init__` right *after* `self.name = get_name(endpoint)`. Because `get_name()` at line 89 kept the pre-2020 assumption that callables expose `__name__`, every `functools.partial` route silently receives `name='partial'`, breaking `url_path_for('<func_name>')` and shadowing sibling partial routes.",
+      "token_distance_bridged": 1091333,
+      "origin_commit": {
+        "sha": "fe961dd22ca69741831d1beb5eac5de0da7d8878",
+        "date": "2020-11-08",
+        "subject": "Allow usage of functools.partial async handlers (#984)",
+        "tok_offset": 1152489,
+        "excerpt": "Subject: Allow usage of functools.partial async handlers (#984)\nAuthor: Vlad Stefan Munteanu\n---\n starlette/routing.py  | 20 ++++++++++++++++++--\n tests/test_routing.py | 16 ++++++++++++++++\n 2 files changed, 34 insertions(+), 2 deletions(-)\n\ndiff --git a/starlette/routing.py b/starlette/routing.py\nindex ea5d22cb..ce5e4d19 100644\n--- a/starlette/routing.py\n+++ b/starlette/routing.py\n@@ -1,6 +1,8 @@\n import asyncio\n+import functools\n import inspect\n import re\n+import sys\n import traceback\n import typing\n from enum import Enum\n@@ -28,12 +30,23 @@ class Match(Enum):\n     FULL = 2\n \n \n+def iscoroutinefunction_or_partial(obj: typing.Any) -> bool:\n+    \"\"\"\n+    Correctly determines if an object is a coroutine function,\n+    with a fix for partials on Python < 3.8.\n+    \"\"\"\n+    if sys.version_info < (3, 8):  # pragma: no cover\n+        while isinstance(obj, functools.partial):\n+            obj"
+      },
+      "live_bug": {
+        "file": "starlette/routing.py",
+        "lines": "89-91",
+        "tok_offset": 61156,
+        "code_excerpt": "def get_name(endpoint: Callable[..., Any]) -> str:\n    return getattr(endpoint, \"__name__\", endpoint.__class__.__name__)\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__starlette.py",
+      "repro_verified": true,
+      "repro_stdout": "[REPRODUCED] BUG-3: Route(partial(fetch_users)).name='partial', Route(partial(fetch_orders)).name='partial', WebSocketRoute(partial(ws_notifications)).name='partial'; url_path_for('fetch_users') raised NoMatchFound and 'partial' shadowed '/orders' -> '/users'",
+      "fix_patch": "--- a/starlette/routing.py\n+++ b/starlette/routing.py\n@@ -87,6 +87,8 @@\n \n \n def get_name(endpoint: Callable[..., Any]) -> str:\n+    while isinstance(endpoint, functools.partial):\n+        endpoint = endpoint.func\n     return getattr(endpoint, \"__name__\", endpoint.__class__.__name__)\n \n \n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "Nested RequestBodyLimitResponder early-return mutates scope and active_responder.max_body_size without try/finally restoration, leaking elevated Mount limits into outer 404 handlers",
+      "severity": "high",
+      "category": "race_or_lifecycle",
+      "why_rag_missed_it": "Commit 38f8999a2296 placed app-level `RequestBodyLimitMiddleware` outside `user_middleware` and `ExceptionMiddleware` (`applications.py:75-78`) while allowing inner `Mount`/`Route` responders to mutate `active_responder.max_body_size` in place (`body_limit.py:75-80`). Because line 80 returns early before `try...finally:`, an unmatched request under `Mount('/upload', max_body_size=100)` unwinds with `HTTPException(404)` while leaving both `scope['starlette.max_body_size']` and `active_responder.max_body_size` permanently elevated to 100 inside outer exception handlers and middlewares.",
+      "token_distance_bridged": 415422,
+      "origin_commit": {
+        "sha": "38f8999a229610b36f39d11f67d80515a15c6330",
+        "date": "2026-08-08",
+        "subject": "Add `max_body_size` to `Starlette` and route classes (#3431)",
+        "tok_offset": 449522,
+        "excerpt": "Subject: Add `max_body_size` to `Starlette` and route classes (#3431)\nAuthor: Marcelo Trylesinski\n---\n docs/middleware.md                  |  30 +++\n docs/requests.md                    |   9 +-\n docs/routing.md                     |  31 +++\n starlette/applications.py           |  16 +-\n starlette/formparsers.py            |   6 +-\n starlette/middleware/body_limit.py  | 132 +++++++++++++\n starlette/routing.py                |  10 +\n tests/middleware/test_body_limit.py | 368 ++++++++++++++++++++++++++++++++++++\n tests/test_formparsers.py           |  26 +++\n 9 files changed, 619 insertions(+), 9 deletions(-)\n\ndiff --git a/docs/middleware.md b/docs/middleware.md\nindex cdb523cf..207b3e87 100644\n--- a/docs/middleware.md\n+++ b/docs/middleware.md\n@@ -208,6 +208,36 @@ hostname either use `allowed_hosts=[\"*\"]` or omit the middleware.\n \n If an incoming request does not validate correctly then a 4"
+      },
+      "live_bug": {
+        "file": "starlette/middleware/body_limit.py",
+        "lines": "71-103",
+        "tok_offset": 34100,
+        "code_excerpt": "    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:\n        previous_scope_limit = cast(int | _Missing, scope.get(MAX_BODY_SIZE_SCOPE_KEY, _MISSING))\n        scope[MAX_BODY_SIZE_SCOPE_KEY] = self.max_body_size\n\n        active_responder = cast(RequestBodyLimitResponder | None, scope.get(_BODY_LIMIT_RESPONDER_SCOPE_KEY))\n        if active_responder is not None:\n            active_responder.max_body_size = self.max_body_size\n            if active_responder.total_size > active_responder.max_body_size:\n                raise _RequestBodyTooLarge\n            return await self.app(scope, receive, send)\n\n        self._scope = scope\n        self._receive = receive\n        self._send = send\n        self.content_length = _get_content_length(scope)\n        scope[_BODY_LIMIT_RESPONDER_SCOPE_KEY] = self\n\n        try:\n            await self.app(scope, self.receive_with_limit, self.send_with_limit)\n        except _RequestBodyTooLarge:\n            if self.response_started:\n                raise\n            response = PlainTextResponse(\"Content Too Large\", status_code=413)\n            await response(scope, receive, send)\n        except _RequestBodyLimitResponseSent:\n            pass\n        finally:\n            scope.pop(_BODY_LIMIT_RESPONDER_SCOPE_KEY, None)\n            if isinstance(previous_scope_limit, _Missing):\n                scope.pop(MAX_BODY_SIZE_SCOPE_KEY, None)\n            else:\n                scope[MAX_BODY_SIZE_SCOPE_KEY] = previous_scope_limit\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__starlette.py",
+      "repro_verified": true,
+      "repro_stdout": "[REPRODUCED] BUG-4: Nested RequestBodyLimitResponder leaked max_body_size=100 after Mount 404 unwind (before=5, in_404_limit=100, in_404_read_bytes=80, after_mount=100, nested_scope_after_exit=50)",
+      "fix_patch": "--- a/starlette/middleware/body_limit.py\n+++ b/starlette/middleware/body_limit.py\n@@ -74,10 +74,27 @@\n \n         active_responder = cast(RequestBodyLimitResponder | None, scope.get(_BODY_LIMIT_RESPONDER_SCOPE_KEY))\n         if active_responder is not None:\n+            previous_responder_limit = active_responder.max_body_size\n             active_responder.max_body_size = self.max_body_size\n-            if active_responder.total_size > active_responder.max_body_size:\n-                raise _RequestBodyTooLarge\n-            return await self.app(scope, receive, send)\n+            inner_response_started = False\n+\n+            async def track_inner_send(message: Message) -> None:\n+                nonlocal inner_response_started\n+                if message[\"type\"] == \"http.response.start\":\n+                    inner_response_started = True\n+                await send(message)\n+\n+            try:\n+                if active_responder.total_size > active_responder.max_body_size:\n+                    raise _RequestBodyTooLarge\n+                return await self.app(scope, receive, track_inner_send)\n+            finally:\n+                if not inner_response_started:\n+                    active_responder.max_body_size = previous_responder_limit\n+                if isinstance(previous_scope_limit, _Missing):\n+                    scope.pop(MAX_BODY_SIZE_SCOPE_KEY, None)\n+                else:\n+                    scope[MAX_BODY_SIZE_SCOPE_KEY] = previous_scope_limit\n \n         self._scope = scope\n         self._receive = receive\n"
+    }
+  ]
+}

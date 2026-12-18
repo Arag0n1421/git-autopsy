@@ -1,0 +1,198 @@
+{
+  "slug": "pallets__flask",
+  "repo": "pallets/flask",
+  "repo_url": "https://github.com/pallets/flask",
+  "head_sha": "49943b5a94413a530761350f04e896f76e8d620e",
+  "pack_stats": {
+    "prompt_tokens": 1049982,
+    "head_files": 227,
+    "commits_packed": 875,
+    "chars": 4199930
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1256613,
+    "cached_tokens": 0,
+    "uncached_tokens": 1256613,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 186222.4,
+    "total_ms": 186223.2,
+    "subq_cost_usd": 0.133853,
+    "dense_cost_usd": 2.513226
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1256351,
+    "cached_tokens": 1255808,
+    "uncached_tokens": 543,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 99.96,
+    "ttft_ms": 167687.2,
+    "total_ms": 167689.1,
+    "subq_cost_usd": 0.020804,
+    "dense_cost_usd": 2.512702
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.3307,
+    "state_corruption_risk": 0.3249,
+    "auth_or_validation_bypass_risk": 0.3949,
+    "race_or_lifecycle_risk": 0.4087,
+    "subsystem_blueprints_and_sansio": 0.401,
+    "subsystem_ctx_and_async_teardown": 0.487,
+    "subsystem_config_and_cli_loading": 0.5762,
+    "subsystem_sessions_and_json": 0.5585
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "stream_with_context and AppContext single-token refcount leak active request context out of wsgi_app and crash across interleaved contexts",
+      "severity": "high",
+      "category": "race_or_lifecycle",
+      "why_rag_missed_it": "Commit c2705ffd9ce1 merged RequestContext into AppContext, replacing the token stack with a single `_cv_token` + `_push_count` and moving `with ctx:` before `yield None` in `stream_with_context` (reversing commit 9822a035's async/streaming guard). Chunked RAG misses that `wsgi_app`'s `finally: ctx.pop()` now returns early when `_push_count` drops `2 -> 1` without resetting `_cv_app`, leaking the active request context to WSGI callers, crashing on pop across interleaved contexts, and accepting non-request `AppContext`s.",
+      "token_distance_bridged": 369070,
+      "origin_commit": {
+        "sha": "c2705ffd9ce1dc8476cb29eaf5ff5d4c719852d9",
+        "date": "2025-09-12",
+        "subject": "merge app and request context",
+        "tok_offset": 415643,
+        "excerpt": "Subject: merge app and request context\nAuthor: David Lord\n---\n CHANGES.rst                     |   4 +\n docs/api.rst                    | 125 +++++------\n docs/appcontext.rst             | 235 +++++++++++---------\n docs/design.rst                 |  27 +--\n docs/extensiondev.rst           |  17 +-\n docs/index.rst                  |   1 -\n docs/lifecycle.rst              |  29 +--\n docs/patterns/sqlalchemy.rst    |   5 +-\n docs/patterns/sqlite3.rst       |   6 +-\n docs/patterns/streaming.rst     |  10 +-\n docs/quickstart.rst             | 123 ++++-------\n docs/reqcontext.rst             | 241 +--------------------\n docs/shell.rst                  |  51 ++---\n docs/signals.rst                |   9 +-\n docs/testing.rst                |   9 +-\n docs/tutorial/blog.rst          |   2 +-\n docs/tutorial/database.rst      |   6 +-\n docs/tutorial/t"
+      },
+      "live_bug": {
+        "file": "src/flask/ctx.py",
+        "lines": "428-500",
+        "tok_offset": 46573,
+        "code_excerpt": "        self._push_count += 1\n\n        if self._cv_token is not None:\n            return\n\n        self._cv_token = _cv_app.set(self)\n        appcontext_pushed.send(self.app, _async_wrapper=self.app.ensure_sync)\n\n        if self._request is not None:\n            # Open the session at the moment that the request context is available.\n            # This allows a custom open_session method to use the request context.\n            self._get_session()\n\n            # Match the request URL after loading the session, so that the\n            # session is available in custom URL converters.\n            if self.url_adapter is not None:\n                self.match_request()\n\n    def pop(self, exc: BaseException | None = None) -> None:\n        \"\"\"Pop this context so that it is no longer the active context. Then\n        call teardown functions and signals.\n\n        Typically, this is not used directly. Instead, use a ``with`` block\n        to manage the context.\n\n        This context must currently be the active context, otherwise a\n        :exc:`RuntimeError` is raised. In some situations, such as streaming or\n        testing, the context may have been pushed multiple times. It will only\n        trigger cleanup once it has been popped as many times as it was pushed.\n        Until then, it will remain the active context.\n\n        :param exc: An unhandled exception that was raised while the context was\n            active. Passed to teardown functions.\n\n        .. versionchanged:: 0.9\n            Added the ``exc`` argument.\n        \"\"\"\n        if self._cv_token is None:\n            raise RuntimeError(f\"Cannot pop this context ({self!r}), it is not pushed.\")\n\n        ctx = _cv_app.get(None)\n\n        if ctx is None or self._cv_token is None:\n            raise RuntimeError(\n                f\"Cannot pop this context ({self!r}), there is no active context.\"\n            )\n\n        if ctx is not self:\n            raise RuntimeError(\n                f\"Cannot pop this context ({self!r}), it is not the active\"\n                f\" context ({ctx!r}).\"\n            )\n\n        self._push_count -= 1\n\n        if self._push_count > 0:\n            return\n\n        collect_errors = _CollectErrors()\n\n        if self._request is not None:\n            with collect_errors:\n                self.app.do_teardown_request(self, exc)\n\n            with collect_errors:\n                self._request.close()\n\n        with collect_errors:\n            self.app.do_teardown_appcontext(self, exc)\n\n        _cv_app.reset(self._cv_token)\n        self._cv_token = None\n\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__flask.py",
+      "repro_verified": true,
+      "repro_stdout": "Testing Flask from: /Volumes/ExternalSSD/Projects/_savant_targets/pallets__flask/src/flask/__init__.py\n[REPRODUCED] BUG-1: After unbuffered wsgi_app('/stream') returned, _cv_app leaked active request context=True; consuming stream inside other_app.app_context() raised \"RuntimeError: Cannot pop this context (<AppContext 4438403136 of repro_bug1_primary, GET 'http://localhost/stream'>), it is not the active context (<AppContext 4341076080 of repro_bug1_other>).\"; stream_with_context accepted non-request app_context=True.",
+      "fix_patch": "--- a/src/flask/ctx.py\n+++ b/src/flask/ctx.py\n@@ -328,12 +328,12 @@ class AppContext:\n             if self._request is not None:\n                 self._request.routing_exception = e\n \n-        self._cv_token: contextvars.Token[AppContext] | None = None\n-        \"\"\"The previous state to restore when popping.\"\"\"\n+        self._cv_tokens: list[contextvars.Token[AppContext]] = []\n+        \"\"\"Stack of previous contextvar states to restore on each pop.\"\"\"\n \n         self._push_count: int = 0\n-        \"\"\"Track nested pushes of this context. Cleanup will only run once the\n-        original push has been popped.\n+        \"\"\"Track nested pushes and stream reservations of this context. Cleanup\n+        will only run once all active holds have been released.\n         \"\"\"\n \n     @classmethod\n@@ -425,12 +425,12 @@ class AppContext:\n         pushed multiple times. It will only trigger matching and signals if it\n         is not currently pushed.\n         \"\"\"\n+        first_push = self._push_count == 0 and not self._cv_tokens\n         self._push_count += 1\n+        self._cv_tokens.append(_cv_app.set(self))\n \n-        if self._cv_token is not None:\n+        if not first_push:\n             return\n-\n-        self._cv_token = _cv_app.set(self)\n         appcontext_pushed.send(self.app, _async_wrapper=self.app.ensure_sync)\n \n         if self._request is not None:\n@@ -462,12 +462,12 @@ class AppContext:\n         .. versionchanged:: 0.9\n             Added the ``exc`` argument.\n         \"\"\"\n-        if self._cv_token is None:\n+        if not self._cv_tokens:\n             raise RuntimeError(f\"Cannot pop this context ({self!r}), it is not pushed.\")\n \n         ctx = _cv_app.get(None)\n \n-        if ctx is None or self._cv_token is None:\n+        if ctx is None:\n             raise RuntimeError(\n                 f\"Cannot pop this context ({self!r}), there is no active context.\"\n             )\n@@ -478,9 +478,11 @@ class AppContext:\n                 f\" context ({ctx!r}).\"\n             )\n \n+        token = self._cv_tokens.pop()\n         self._push_count -= 1\n \n         if self._push_count > 0:\n+            _cv_app.reset(token)\n             return\n \n         collect_errors = _CollectErrors()\n@@ -495,8 +497,7 @@ class AppContext:\n         with collect_errors:\n             self.app.do_teardown_appcontext(self, exc)\n \n-        _cv_app.reset(self._cv_token)\n-        self._cv_token = None\n+        _cv_app.reset(token)\n \n         with collect_errors:\n             appcontext_popped.send(self.app, _async_wrapper=self.app.ensure_sync)\n--- a/src/flask/helpers.py\n+++ b/src/flask/helpers.py\n@@ -123,22 +123,34 @@ def stream_with_context(\n \n         return update_wrapper(decorator, generator_or_function)  # type: ignore[arg-type]\n \n-    def generator() -> t.Iterator[t.AnyStr]:\n-        if (ctx := _cv_app.get(None)) is None:\n-            raise RuntimeError(\n-                \"'stream_with_context' can only be used when a request\"\n-                \" context is active, such as in a view function.\"\n-            )\n+    if (ctx := _cv_app.get(None)) is None or not ctx.has_request:\n+        raise RuntimeError(\n+            \"'stream_with_context' can only be used when a request\"\n+            \" context is active, such as in a view function.\"\n+        )\n+\n+    ctx._push_count += 1\n \n-        with ctx:\n+    def generator() -> t.Iterator[t.AnyStr]:\n+        try:\n             yield None  # type: ignore[misc]\n \n-            try:\n-                yield from gen\n-            finally:\n-                # Clean up in case the user wrapped a WSGI iterator.\n-                if hasattr(gen, \"close\"):\n-                    gen.close()\n+            while True:\n+                with ctx:\n+                    try:\n+                        item = next(gen)\n+                    except StopIteration:\n+                        return\n+\n+                yield item\n+        finally:\n+            with ctx:\n+                try:\n+                    # Clean up in case the user wrapped a WSGI iterator.\n+                    if hasattr(gen, \"close\"):\n+                        gen.close()\n+                finally:\n+                    ctx._push_count -= 1\n \n     # Execute the generator to the sentinel value. This captures the current\n     # context and pushes it to preserve it. Further iteration will yield from\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "copy_current_request_context fails to reject non-request AppContexts after the Flask 3.2 context merge",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "When commit c2705ffd9ce1 merged `_cv_request` into `_cv_app`, it updated `after_this_request` 54 lines above to check `if ctx is None or not ctx.has_request:`, but left `copy_current_request_context` checking only `if original is None:`. Under a plain `app.app_context()`, decoration now silently succeeds instead of raising `RuntimeError`, deferring failure until background worker threads crash at runtime.",
+      "token_distance_bridged": 371638,
+      "origin_commit": {
+        "sha": "c2705ffd9ce1dc8476cb29eaf5ff5d4c719852d9",
+        "date": "2025-09-12",
+        "subject": "merge app and request context",
+        "tok_offset": 415643,
+        "excerpt": "Subject: merge app and request context\nAuthor: David Lord\n---\n CHANGES.rst                     |   4 +\n docs/api.rst                    | 125 +++++------\n docs/appcontext.rst             | 235 +++++++++++---------\n docs/design.rst                 |  27 +--\n docs/extensiondev.rst           |  17 +-\n docs/index.rst                  |   1 -\n docs/lifecycle.rst              |  29 +--\n docs/patterns/sqlalchemy.rst    |   5 +-\n docs/patterns/sqlite3.rst       |   6 +-\n docs/patterns/streaming.rst     |  10 +-\n docs/quickstart.rst             | 123 ++++-------\n docs/reqcontext.rst             | 241 +--------------------\n docs/shell.rst                  |  51 ++---\n docs/signals.rst                |   9 +-\n docs/testing.rst                |   9 +-\n docs/tutorial/blog.rst          |   2 +-\n docs/tutorial/database.rst      |   6 +-\n docs/tutorial/t"
+      },
+      "live_bug": {
+        "file": "src/flask/ctx.py",
+        "lines": "192-206",
+        "tok_offset": 44005,
+        "code_excerpt": "    # Store the context that was active when the decorator was applied.\n    original = _cv_app.get(None)\n\n    if original is None:\n        raise RuntimeError(\n            \"'copy_current_request_context' can only be used when a\"\n            \" request context is active, such as in a view function.\"\n        )\n\n    def wrapper(*args: t.Any, **kwargs: t.Any) -> t.Any:\n        # Copy the context before pushing, so each worker acts independently.\n        with original.copy() as ctx:\n            return ctx.app.ensure_sync(f)(*args, **kwargs)\n\n    return update_wrapper(wrapper, f)  # type: ignore[return-value]\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__flask.py",
+      "repro_verified": true,
+      "repro_stdout": "Testing Flask from: /Volumes/ExternalSSD/Projects/_savant_targets/pallets__flask/src/flask/__init__.py\n[REPRODUCED] BUG-2: @copy_current_request_context inside non-request app.app_context() failed to raise RuntimeError at decoration time (deferred worker crash: 'RuntimeError: There is no request in this context.').",
+      "fix_patch": "--- a/src/flask/ctx.py\n+++ b/src/flask/ctx.py\n@@ -192,7 +192,7 @@ def copy_current_request_context(f: F) -> F:\n     # Store the context that was active when the decorator was applied.\n     original = _cv_app.get(None)\n \n-    if original is None:\n+    if original is None or not original.has_request:\n         raise RuntimeError(\n             \"'copy_current_request_context' can only be used when a\"\n             \" request context is active, such as in a view function.\"\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "Nested Blueprint.register drops parent url_defaults while inheriting url_prefix and subdomain, breaking child url_for()",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit d7b6c1f6703d patched `Blueprint.register`'s child loop to propagate `state.subdomain` alongside `state.url_prefix` and `name_prefix` (bridged across 634k tokens after the sansio split), but omitted `state.url_defaults`. Child routes inherit parameterized segments like `/<lang>` from the parent `url_prefix` with an empty `defaults={}`, causing `url_for()` on child endpoints to fail with `BuildError`.",
+      "token_distance_bridged": 595948,
+      "origin_commit": {
+        "sha": "d7b6c1f6703df405c69da45e7e0ba3d1aed512ce",
+        "date": "2022-10-31",
+        "subject": "Fix subdomain inheritance for nested blueprints.",
+        "tok_offset": 677028,
+        "excerpt": "Subject: Fix subdomain inheritance for nested blueprints.\nAuthor: Josh Michael Karamuth\n---\n src/flask/blueprints.py  |  9 +++++++++\n tests/test_blueprints.py | 47 +++++++++++++++++++++++++++++++++++++++++++++++\n 2 files changed, 56 insertions(+)\n\ndiff --git a/src/flask/blueprints.py b/src/flask/blueprints.py\nindex f6d62ba8..1278fb8c 100644\n--- a/src/flask/blueprints.py\n+++ b/src/flask/blueprints.py\n@@ -453,6 +453,15 @@ class Blueprint(Scaffold):\n         for blueprint, bp_options in self._blueprints:\n             bp_options = bp_options.copy()\n             bp_url_prefix = bp_options.get(\"url_prefix\")\n+            bp_subdomain = bp_options.get(\"subdomain\")\n+\n+            if bp_subdomain is None:\n+                bp_subdomain = blueprint.subdomain\n+\n+            if state.subdomain is not None and bp_subdomain is None:\n+                bp_o"
+      },
+      "live_bug": {
+        "file": "src/flask/sansio/blueprints.py",
+        "lines": "349-378",
+        "tok_offset": 81080,
+        "code_excerpt": "        for blueprint, bp_options in self._blueprints:\n            bp_options = bp_options.copy()\n            bp_url_prefix = bp_options.get(\"url_prefix\")\n            bp_subdomain = bp_options.get(\"subdomain\")\n\n            if bp_subdomain is None:\n                bp_subdomain = blueprint.subdomain\n\n            if state.subdomain is not None and bp_subdomain is not None:\n                bp_options[\"subdomain\"] = bp_subdomain + \".\" + state.subdomain\n            elif bp_subdomain is not None:\n                bp_options[\"subdomain\"] = bp_subdomain\n            elif state.subdomain is not None:\n                bp_options[\"subdomain\"] = state.subdomain\n\n            if bp_url_prefix is None:\n                bp_url_prefix = blueprint.url_prefix\n\n            if state.url_prefix is not None and bp_url_prefix is not None:\n                bp_options[\"url_prefix\"] = (\n                    state.url_prefix.rstrip(\"/\") + \"/\" + bp_url_prefix.lstrip(\"/\")\n                )\n            elif bp_url_prefix is not None:\n                bp_options[\"url_prefix\"] = bp_url_prefix\n            elif state.url_prefix is not None:\n                bp_options[\"url_prefix\"] = state.url_prefix\n\n            bp_options[\"name_prefix\"] = name\n            blueprint.register(app, bp_options)\n\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__flask.py",
+      "repro_verified": true,
+      "repro_stdout": "Testing Flask from: /Volumes/ExternalSSD/Projects/_savant_targets/pallets__flask/src/flask/__init__.py\n[REPRODUCED] BUG-3: parent route built '/en/', but nested child rule '/<lang>/items/' received defaults={} and url_for('parent.child.child_index') failed with \"BuildError: Could not build url for endpoint 'parent.child.child_index'. Did you forget to specify values ['lang']?\".",
+      "fix_patch": "--- a/src/flask/sansio/blueprints.py\n+++ b/src/flask/sansio/blueprints.py\n@@ -373,6 +373,12 @@ class Blueprint(Scaffold):\n             elif state.url_prefix is not None:\n                 bp_options[\"url_prefix\"] = state.url_prefix\n \n+            if state.url_defaults:\n+                bp_url_defaults = dict(state.url_defaults)\n+                bp_url_defaults.update(blueprint.url_values_defaults)\n+                bp_url_defaults.update(bp_options.get(\"url_defaults\", ()))\n+                bp_options[\"url_defaults\"] = bp_url_defaults\n+\n             bp_options[\"name_prefix\"] = name\n             blueprint.register(app, bp_options)\n \n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "Multi-registration of a Blueprint with name= or across Flask apps mutates shared Blueprint.cli.name in-place",
+      "severity": "medium",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 5fdce4c331ac moved `Blueprint.cli` initialization out of the sansio `Scaffold` while `Blueprint.register` in `src/flask/sansio/blueprints.py` continued assigning `self.cli.name = name` directly before `app.cli.add_command(self.cli)`. Because `self.cli` is a single shared `AppGroup` on the `Blueprint`, registering the same blueprint under `name='v1'` and `name='v2'` (or on a second `Flask` app) mutates previously registered CLI command objects in-place across 476k tokens.",
+      "token_distance_bridged": 437932,
+      "origin_commit": {
+        "sha": "5fdce4c331ac530280cc941179d364a07f4a1088",
+        "date": "2023-10-01",
+        "subject": "Don't set the cli attribute in the sansio scaffold",
+        "tok_offset": 518878,
+        "excerpt": "Subject: Don't set the cli attribute in the sansio scaffold\nAuthor: pgjones\n---\n CHANGES.rst                  |  2 ++\n src/flask/app.py             | 10 ++++++++++\n src/flask/blueprints.py      | 38 ++++++++++++++++++++++++++++++++++++++\n src/flask/sansio/app.py      |  4 ----\n src/flask/sansio/scaffold.py | 12 ++++--------\n 5 files changed, 54 insertions(+), 12 deletions(-)\n\ndiff --git a/CHANGES.rst b/CHANGES.rst\nindex 0908a02d..9a5f7498 100644\n--- a/CHANGES.rst\n+++ b/CHANGES.rst\n@@ -6,6 +6,8 @@ Unreleased\n -   The default ``hashlib.sha1`` may not be available in FIPS builds. Don't\n     access it at import time so the developer has time to change the default.\n     :issue:`5448`\n+-   Don't initialize the ``cli`` attribute in the sansio scaffold, but rather in\n+    the ``Flask`` concrete class. :pr:`5270`\n \n \n Version 3.0.2\ndiff --git a/sr"
+      },
+      "live_bug": {
+        "file": "src/flask/sansio/blueprints.py",
+        "lines": "337-348",
+        "tok_offset": 80946,
+        "code_excerpt": "        cli_resolved_group = options.get(\"cli_group\", self.cli_group)\n\n        if self.cli.commands:\n            if cli_resolved_group is None:\n                app.cli.commands.update(self.cli.commands)\n            elif cli_resolved_group is _sentinel:\n                self.cli.name = name\n                app.cli.add_command(self.cli)\n            else:\n                self.cli.name = cli_resolved_group\n                app.cli.add_command(self.cli)\n\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__flask.py",
+      "repro_verified": true,
+      "repro_stdout": "Testing Flask from: /Volumes/ExternalSSD/Projects/_savant_targets/pallets__flask/src/flask/__init__.py\n[REPRODUCED] BUG-4: Registering Blueprint 'api' as 'v1', 'v2', and 'tenant_b' mutated shared bp.cli.name in-place ('api' -> 'v1' -> 'v2' -> 'tenant_b'), corrupting app1.cli.commands['v1'].name!",
+      "fix_patch": "--- a/src/flask/sansio/blueprints.py\n+++ b/src/flask/sansio/blueprints.py\n@@ -340,11 +340,9 @@ class Blueprint(Scaffold):\n             if cli_resolved_group is None:\n                 app.cli.commands.update(self.cli.commands)\n             elif cli_resolved_group is _sentinel:\n-                self.cli.name = name\n-                app.cli.add_command(self.cli)\n+                app.cli.add_command(self.cli, name=name)\n             else:\n-                self.cli.name = cli_resolved_group\n-                app.cli.add_command(self.cli)\n+                app.cli.add_command(self.cli, name=cli_resolved_group)\n \n         for blueprint, bp_options in self._blueprints:\n             bp_options = bp_options.copy()\n"
+    },
+    {
+      "id": "BUG-5",
+      "title": "TaggedJSONSerializer.register(..., force=True) leaves overwritten tag instance in self.order, causing silent round-trip data corruption",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Bridged across 919k tokens from commit 77237093da25, `TaggedJSONSerializer.register(tag_class, force=True)` overwrites `self.tags[key] = tag` (used during `loads()`/`untag()`) without removing the prior tag instance from `self.order` (used during `dumps()`/`tag()`). Existing tests only checked `force=True` together with `index=0`, missing that default `force=True` serializes with the stale tag and deserializes with the new tag, silently corrupting data.",
+      "token_distance_bridged": 919698,
+      "origin_commit": {
+        "sha": "77237093da25438c88b0a74c374a397d4bf823eb",
+        "date": "2021-04-24",
+        "subject": "Add initial type hints",
+        "tok_offset": 983493,
+        "excerpt": "Subject: Add initial type hints\nAuthor: pgjones\n---\n CHANGES.rst                |   1 +\n src/flask/app.py           | 292 ++++++++++++++++++++++++++++-----------------\n src/flask/blueprints.py    | 138 ++++++++++++++-------\n src/flask/cli.py           |  17 +--\n src/flask/config.py        |  54 +++++----\n src/flask/ctx.py           |  80 ++++++++-----\n src/flask/debughelpers.py  |   7 +-\n src/flask/globals.py       |  14 ++-\n src/flask/helpers.py       |  74 +++++++-----\n src/flask/json/__init__.py |  57 +++++----\n src/flask/json/tag.py      |  78 ++++++------\n src/flask/logging.py       |  14 ++-\n src/flask/scaffold.py      | 175 +++++++++++++++++----------\n src/flask/sessions.py      |  70 +++++++----\n src/flask/signals.py       |  12 +-\n src/flask/templating.py    |  39 ++++--\n src/flask/testing.py       |  57 ++++++---\n src/flask/typi"
+      },
+      "live_bug": {
+        "file": "src/flask/json/tag.py",
+        "lines": "256-295",
+        "tok_offset": 63795,
+        "code_excerpt": "    def register(\n        self,\n        tag_class: type[JSONTag],\n        force: bool = False,\n        index: int | None = None,\n    ) -> None:\n        \"\"\"Register a new tag with this serializer.\n\n        :param tag_class: tag class to register. Will be instantiated with this\n            serializer instance.\n        :param force: overwrite an existing tag. If false (default), a\n            :exc:`KeyError` is raised.\n        :param index: index to insert the new tag in the tag order. Useful when\n            the new tag is a special case of an existing tag. If ``None``\n            (default), the tag is appended to the end of the order.\n\n        :raise KeyError: if the tag key is already registered and ``force`` is\n            not true.\n        \"\"\"\n        tag = tag_class(self)\n        key = tag.key\n\n        if key:\n            if not force and key in self.tags:\n                raise KeyError(f\"Tag '{key}' is already registered.\")\n\n            self.tags[key] = tag\n\n        if index is None:\n            self.order.append(tag)\n        else:\n            self.order.insert(index, tag)\n\n    def tag(self, value: t.Any) -> t.Any:\n        \"\"\"Convert a value to a tagged representation if necessary.\"\"\"\n        for tag in self.order:\n            if tag.check(value):\n                return tag.tag(value)\n\n        return value\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__flask.py",
+      "repro_verified": true,
+      "repro_stdout": "Testing Flask from: /Volumes/ExternalSSD/Projects/_savant_targets/pallets__flask/src/flask/__init__.py\n[REPRODUCED] BUG-5: TaggedJSONSerializer.register(SetTagV2, force=True) left SetTagV1 in serializer.order (len 9 -> 10); dumps(['alpha', 'beta']) produced {\" st\":{\"version\":1,\"elements\":[\"alpha\",\"beta\"]}} and loads() silently corrupted data to ['elements', 'version']!",
+      "fix_patch": "--- a/src/flask/json/tag.py\n+++ b/src/flask/json/tag.py\n@@ -275,14 +275,23 @@ class TaggedJSONSerializer:\n         tag = tag_class(self)\n         key = tag.key\n \n+        old_index: int | None = None\n+\n         if key:\n-            if not force and key in self.tags:\n-                raise KeyError(f\"Tag '{key}' is already registered.\")\n+            if key in self.tags:\n+                if not force:\n+                    raise KeyError(f\"Tag '{key}' is already registered.\")\n+\n+                old_index = self.order.index(self.tags[key])\n+                self.order.pop(old_index)\n \n             self.tags[key] = tag\n \n         if index is None:\n-            self.order.append(tag)\n+            if old_index is not None:\n+                self.order.insert(old_index, tag)\n+            else:\n+                self.order.append(tag)\n         else:\n             self.order.insert(index, tag)\n \n"
+    },
+    {
+      "id": "BUG-6",
+      "title": "cli.load_dotenv clobbers lower-precedence .flaskenv values on bare KEY declarations in .env and returns True when zero vars load",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 2c3160304278 replaced sequential `dotenv.load_dotenv()` calls with dictionary merging `data |= dotenv.dotenv_values(...)` across 457k tokens. Because `dotenv_values()` maps bare `KEY` lines (without `=`) to `None`, a bare declaration in `.env` overwrites a valid string from `.flaskenv` with `None` and drops it completely, while `return bool(data)` returns `True` even when every key was skipped as `None` or pre-existing in `os.environ`.",
+      "token_distance_bridged": 439803,
+      "origin_commit": {
+        "sha": "2c3160304278d323da8485057770926d1b582579",
+        "date": "2024-11-07",
+        "subject": "update env file precedence",
+        "tok_offset": 474527,
+        "excerpt": "Subject: update env file precedence\nAuthor: David Lord\n---\n CHANGES.rst       |   3 ++\n src/flask/cli.py  | 110 +++++++++++++++++++++++++++++++++---------------------\n tests/test_cli.py |  24 ++++++++++--\n 3 files changed, 90 insertions(+), 47 deletions(-)\n\ndiff --git a/CHANGES.rst b/CHANGES.rst\nindex 118751e9..8c19cafa 100644\n--- a/CHANGES.rst\n+++ b/CHANGES.rst\n@@ -17,6 +17,9 @@ Unreleased\n     about resource limits to the security page. :issue:`5625`\n -   Add support for the ``Partitioned`` cookie attribute (CHIPS), with the\n     ``SESSION_COOKIE_PARTITIONED`` config. :issue`5472`\n+-   ``-e path`` takes precedence over default ``.env`` and ``.flaskenv`` files.\n+    ``load_dotenv`` loads default files in addition to a path unless\n+    ``load_defaults=False`` is passed. :issue:`5628`\n \n \n Version 3.0.3\ndiff --git a/src/flask/cli.py b/src/"
+      },
+      "live_bug": {
+        "file": "src/flask/cli.py",
+        "lines": "745-764",
+        "tok_offset": 34724,
+        "code_excerpt": "    data: dict[str, str | None] = {}\n\n    if load_defaults:\n        for default_name in (\".flaskenv\", \".env\"):\n            if not (default_path := dotenv.find_dotenv(default_name, usecwd=True)):\n                continue\n\n            data |= dotenv.dotenv_values(default_path, encoding=\"utf-8\")\n\n    if path is not None and os.path.isfile(path):\n        data |= dotenv.dotenv_values(path, encoding=\"utf-8\")\n\n    for key, value in data.items():\n        if key in os.environ or value is None:\n            continue\n\n        os.environ[key] = value\n\n    return bool(data)  # True if at least one env var was loaded.\n\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__flask.py",
+      "repro_verified": true,
+      "repro_stdout": "Testing Flask from: /Volumes/ExternalSSD/Projects/_savant_targets/pallets__flask/src/flask/__init__.py\n[REPRODUCED] BUG-6: Bare key in .env clobbered .flaskenv's FLASK_AUTOPSY_DOTENV_TEST_KEY='from_flaskenv' to None (load_dotenv() returned True), and load_dotenv() returned True when 0 env vars were actually loaded (all pre-existing in os.environ).",
+      "fix_patch": "--- a/src/flask/cli.py\n+++ b/src/flask/cli.py\n@@ -742,25 +742,32 @@ def load_dotenv(\n \n         return False\n \n-    data: dict[str, str | None] = {}\n+    data: dict[str, str] = {}\n \n     if load_defaults:\n         for default_name in (\".flaskenv\", \".env\"):\n             if not (default_path := dotenv.find_dotenv(default_name, usecwd=True)):\n                 continue\n \n-            data |= dotenv.dotenv_values(default_path, encoding=\"utf-8\")\n+            for k, v in dotenv.dotenv_values(default_path, encoding=\"utf-8\").items():\n+                if v is not None:\n+                    data[k] = v\n \n     if path is not None and os.path.isfile(path):\n-        data |= dotenv.dotenv_values(path, encoding=\"utf-8\")\n+        for k, v in dotenv.dotenv_values(path, encoding=\"utf-8\").items():\n+            if v is not None:\n+                data[k] = v\n+\n+    loaded = False\n \n     for key, value in data.items():\n-        if key in os.environ or value is None:\n+        if key in os.environ:\n             continue\n \n         os.environ[key] = value\n+        loaded = True\n \n-    return bool(data)  # True if at least one env var was loaded.\n+    return loaded  # True if at least one env var was loaded.\n \n \n def show_server_banner(debug: bool, app_import_path: str | None) -> None:\n"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# Packaging & test caches
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# OS & editor files
+.DS_Store
+._*
+*.swp
+.idea/
+.vscode/
+
+# Scratch & temporary artifacts
+*.tmp
+tmp/
+_scratch/

@@ -1,0 +1,173 @@
+{
+  "slug": "mcp__python-sdk",
+  "repo": "modelcontextprotocol/python-sdk",
+  "repo_url": "https://github.com/modelcontextprotocol/python-sdk",
+  "head_sha": "85cb512091ffe53ecb10b383b30a72b23f847aef",
+  "pack_stats": {
+    "prompt_tokens": 1449961,
+    "head_files": 413,
+    "commits_packed": 330,
+    "chars": 5799844
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1567723,
+    "cached_tokens": 0,
+    "uncached_tokens": 1567723,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 170580.0,
+    "total_ms": 170581.1,
+    "subq_cost_usd": 0.164964,
+    "dense_cost_usd": 3.135446
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1567270,
+    "cached_tokens": 1566976,
+    "uncached_tokens": 294,
+    "completion_tokens": 3040,
+    "reasoning_tokens": 2573,
+    "cache_hit_pct": 99.98,
+    "ttft_ms": 24901.1,
+    "total_ms": 28516.8,
+    "subq_cost_usd": 0.017219,
+    "dense_cost_usd": 3.13454
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.6142,
+    "state_corruption_risk": 0.5838,
+    "auth_or_validation_bypass_risk": 0.6803,
+    "race_or_lifecycle_risk": 0.7263,
+    "oauth_auth_flow_risk": 0.7242,
+    "streamable_http_sse_lifecycle_risk": 0.7214,
+    "tool_schema_func_metadata_risk": 0.7809,
+    "session_task_cancellation_risk": 0.6372
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "TransportSecurityMiddleware wildcard-port prefix check accepts spoofed external domains via userinfo or subdomain suffixes",
+      "severity": "high",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit 91f8ed5c3 collapsed separate Host and Origin port-wildcard loops into `_is_allowed()` using `value.startswith(entry.removesuffix('*'))` while assuming neither header can carry characters after `:` other than a port; 162k tokens separate that refactor from live `TransportSecurityMiddleware` where default `127.0.0.1:*` / `localhost:*` allowlists accept `http://127.0.0.1:80@evil.example` and `http://localhost:8080.evil.example`.",
+      "token_distance_bridged": 162617,
+      "origin_commit": {
+        "sha": "91f8ed5c303e6c0d2867642b0fea1d65442c7e37",
+        "date": "2026-12-11",
+        "subject": "Ignore case when matching Host and Origin allowlists (#4045)",
+        "tok_offset": 719382,
+        "excerpt": "Subject: Ignore case when matching Host and Origin allowlists (#4045)\nAuthor: Max\n---\n docs/run/deploy.md                            |  2 +-\n docs/troubleshooting.md                       |  2 +-\n src/mcp/server/transport_security.py          | 38 ++++++---------\n tests/docs_src/test_deploy.py                 |  4 +-\n tests/server/test_streamable_http_security.py | 70 +++++++++++++++++++++++++++\n 5 files changed, 89 insertions(+), 27 deletions(-)\n\ndiff --git a/docs/run/deploy.md b/docs/run/deploy.md\nindex 5e891fe3..80172f31 100644\n--- a/docs/run/deploy.md\n+++ b/docs/run/deploy.md\n@@ -21,7 +21,7 @@ Deployed behind a real hostname, that same default rejects **every request** unt\n --8<-- \"docs_src/deploy/tutorial001.py\"\n ```\n \n-* `allowed_host"
+      },
+      "live_bug": {
+        "file": "src/mcp/server/transport_security.py",
+        "lines": "61-69",
+        "tok_offset": 556765,
+        "code_excerpt": "def _is_allowed(value: str, allowlist: list[str]) -> bool:\n    \"\"\"Whether a Host or Origin value is in the allowlist, where an entry ending in `:*` matches any port.\"\"\"\n    # Scheme and host are case-insensitive (RFC 9110 section 4.2.3), and neither header carries a path.\n    value = value.lower()\n    entries = {entry.lower() for entry in allowlist}\n    if value in entries:\n        return True\n    return any(value.startswith(entry.removesuffix(\"*\")) for entry in entries if entry.endswith(\":*\"))\n"
+      },
+      "repro_script_path": "data/repros/repro_mcp__python-sdk.py",
+      "repro_verified": true,
+      "repro_stdout": "Loaded mcp from: /Volumes/ExternalSSD/Projects/_savant_targets/mcp__python-sdk/src/mcp\n=== BUG-1: TransportSecurityMiddleware wildcard-port prefix bypass (server/transport_security.py) ===\n[BUG-1 REPRODUCED] TransportSecurityMiddleware accepted Host='127.0.0.1:80@evil.example' and Origin='http://127.0.0.1:80@evil.example' / 'http://localhost:8080.evil.example' against '127.0.0.1:*' / 'localhost:*'.",
+      "fix_patch": "--- a/src/mcp/server/transport_security.py\n+++ b/src/mcp/server/transport_security.py\n@@ -56,6 +56,10 @@\n \n     Only applies when `enable_dns_rebinding_protection` is `True`.\n     \"\"\"\n+\n+\n+def _is_valid_port(port: str) -> bool:\n+    return port.isascii() and port.isdigit() and 1 <= int(port) <= 65535\n \n \n def _is_allowed(value: str, allowlist: list[str]) -> bool:\n@@ -65,7 +69,11 @@\n     entries = {entry.lower() for entry in allowlist}\n     if value in entries:\n         return True\n-    return any(value.startswith(entry.removesuffix(\"*\")) for entry in entries if entry.endswith(\":*\"))\n+    return any(\n+        value.startswith(prefix := entry.removesuffix(\"*\")) and _is_valid_port(value[len(prefix) :])\n+        for entry in entries\n+        if entry.endswith(\":*\")\n+    )\n \n \n def _is_scheme_allowed(origin: str, allowlist: list[str]) -> bool:"
+    },
+    {
+      "id": "BUG-2",
+      "title": "Aliased tool callables crash on bound methods, positional partials, and BaseModel-shadowing parameter names",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit b5414b10d added `accepted_keywords()` and `field_name.removeprefix('field_')` in `Tool._to_keywords()` assuming `func_metadata()` preserves user aliases on `BaseModel`-shadowing names like `schema` and that `co_varnames[co_posonlyargcount:]` are all keyword-passable; across module boundaries `func_metadata.py` actually overwrites user aliases with `Field(alias='schema')`, crashes on `partial.__name__`, and bound `self`/partial args trigger runtime TypeError.",
+      "token_distance_bridged": 53197,
+      "origin_commit": {
+        "sha": "b5414b10d91f9da3186df61c6a9395be5b9ad719",
+        "date": "2026-12-14",
+        "subject": "Make tools with aliased parameters callable (#4098)",
+        "tok_offset": 613086,
+        "excerpt": "Subject: Make tools with aliased parameters callable (#4098)\nAuthor: Max\n---\n docs/servers/tools.md                     |  12 +++\n docs_src/tools/tutorial007.py             |  13 +++\n src/mcp/server/mcpserver/tools/base.py    |  18 ++++-\n src/mcp/shared/_callable_inspection.py    |  12 +++\n tests/docs_src/test_tools.py              |  11 ++-\n tests/server/mcpserver/tools/test_base.py | 127 +++++++++++++++++++++++++++++-\n 6 files changed, 188 insertions(+), 5 deletions(-)\n\ndiff --git a/docs/servers/tools.md b/docs/servers/tools.md\nindex e021194e..1f4401a5 100644\n--- a/docs/servers/tools.md\n+++ b/docs/servers/tools.md\n@@ -118,6 +118,18 @@ Three new things, all on the parameters:\n     If you've used FastAPI or Pydantic, you already know all of"
+      },
+      "live_bug": {
+        "file": "src/mcp/shared/_callable_inspection.py",
+        "lines": "36-45",
+        "tok_offset": 559889,
+        "code_excerpt": "def accepted_keywords(obj: Any) -> set[str] | None:\n    \"\"\"The keywords `obj` itself can be called with, or `None` if it takes `**kwargs` or is not Python code.\"\"\"\n    while isinstance(obj, functools.partial):\n        obj = obj.func\n\n    # Not `inspect.signature`: that reports what `__wrapped__` or `__signature__` claims, not what a call accepts.\n    code = getattr(obj if inspect.isroutine(obj) else type(obj).__call__, \"__code__\", None)\n    if not inspect.iscode(code) or code.co_flags & inspect.CO_VARKEYWORDS:\n        return None\n    return set(code.co_varnames[code.co_posonlyargcount : code.co_argcount + code.co_kwonlyargcount])"
+      },
+      "repro_script_path": "data/repros/repro_mcp__python-sdk.py",
+      "repro_verified": true,
+      "repro_stdout": "Loaded mcp from: /Volumes/ExternalSSD/Projects/_savant_targets/mcp__python-sdk/src/mcp\n=== BUG-2: Aliased tool failure on bound methods, partials, and BaseModel-shadowing names ===\n[BUG-2a REPRODUCED] Bound method accepted_keywords=['self', 'self_link'] caused call_tool('resolve_link', {'self': ...}) to skip alias translation and fail with UnexpectedToolError: Error executing tool resolve_link\n[BUG-2b REPRODUCED] add_tool(functools.partial(...), name=...) crashed in func_metadata: 'functools.partial' object has no attribute '__name__'\n[BUG-2c REPRODUCED] functools.partial accepted_keywords=['client', 'target_client'] included bound positional 'client', failing call_tool with UnexpectedToolError: Error executing tool named_partial_alias\n[BUG-2d REPRODUCED] Parameter `schema: Annotated[str, Field(alias='$schema')]` had its '$schema' alias clobbered by func_metadata; published properties=['schema'].",
+      "fix_patch": "--- a/src/mcp/shared/_callable_inspection.py\n+++ b/src/mcp/shared/_callable_inspection.py\n@@ -35,11 +35,25 @@\n \n def accepted_keywords(obj: Any) -> set[str] | None:\n     \"\"\"The keywords `obj` itself can be called with, or `None` if it takes `**kwargs` or is not Python code.\"\"\"\n+    bound_positional = 0\n     while isinstance(obj, functools.partial):\n+        bound_positional += len(obj.args)\n         obj = obj.func\n \n     # Not `inspect.signature`: that reports what `__wrapped__` or `__signature__` claims, not what a call accepts.\n-    code = getattr(obj if inspect.isroutine(obj) else type(obj).__call__, \"__code__\", None)\n+    if inspect.ismethod(obj):\n+        bound_positional += 1\n+        code = getattr(obj.__func__, \"__code__\", None)\n+    elif inspect.isroutine(obj):\n+        code = getattr(obj, \"__code__\", None)\n+    else:\n+        call_attr = getattr(obj, \"__call__\", None)\n+        if inspect.ismethod(call_attr):\n+            bound_positional += 1\n+            code = getattr(call_attr.__func__, \"__code__\", None)\n+        else:\n+            code = getattr(call_attr, \"__code__\", None)\n     if not inspect.iscode(code) or code.co_flags & inspect.CO_VARKEYWORDS:\n         return None\n-    return set(code.co_varnames[code.co_posonlyargcount : code.co_argcount + code.co_kwonlyargcount])\n+    first_keyword = max(code.co_posonlyargcount, min(bound_positional, code.co_argcount))\n+    return set(code.co_varnames[first_keyword : code.co_argcount + code.co_kwonlyargcount])\n--- a/src/mcp/server/mcpserver/utilities/func_metadata.py\n+++ b/src/mcp/server/mcpserver/utilities/func_metadata.py\n@@ -372,17 +372,22 @@\n             or a synthesized model for wrapped, `dict[str, T]` and annotated-class returns\n         - wrap_output: Whether the function result needs to be wrapped in `{\"result\": ...}` for structured output.\n     \"\"\"\n+    func_name = (\n+        getattr(func, \"__name__\", None)\n+        or getattr(getattr(func, \"func\", None), \"__name__\", None)\n+        or type(func).__name__\n+    )\n     try:\n         sig = inspect.signature(func, eval_str=True)\n     except NameError as e:  # pragma: no cover\n         # This raise could perhaps be skipped, and we (MCPServer) just call\n         # model_rebuild right before using it 🤷\n-        raise InvalidSignature(f\"Unable to evaluate type annotations for callable {func.__name__!r}\") from e\n+        raise InvalidSignature(f\"Unable to evaluate type annotations for callable {func_name!r}\") from e\n     params = sig.parameters\n     dynamic_pydantic_model_params: dict[str, Any] = {}\n     for param in params.values():\n         if param.name.startswith(\"_\"):  # pragma: no cover\n-            raise InvalidSignature(f\"Parameter {param.name} of {func.__name__} cannot start with '_'\")\n+            raise InvalidSignature(f\"Parameter {param.name} of {func_name} cannot start with '_'\")\n         if param.name in skip_names:\n             continue\n \n@@ -396,8 +401,12 @@\n         # Check if the parameter name conflicts with BaseModel attributes\n         # This is necessary because Pydantic warns about shadowing parent attributes\n         if hasattr(BaseModel, field_name) and callable(getattr(BaseModel, field_name)):\n-            # Use an alias to avoid the shadowing warning\n-            field_kwargs[\"alias\"] = field_name\n+            has_explicit_alias = get_origin(annotation) is Annotated and any(\n+                isinstance(m, FieldInfo) and m.alias is not None for m in get_args(annotation)[1:]\n+            )\n+            if not has_explicit_alias:\n+                # Use an alias to avoid the shadowing warning\n+                field_kwargs[\"alias\"] = field_name\n             # Use a prefixed field name\n             field_name = f\"field_{field_name}\"\n \n@@ -410,7 +419,7 @@\n             dynamic_pydantic_model_params[field_name] = Annotated[(annotation, *field_metadata, Field(**field_kwargs))]\n \n     arguments_model = create_model(\n-        f\"{func.__name__}Arguments\",\n+        f\"{func_name}Arguments\",\n         __base__=ArgModelBase,\n         **dynamic_pydantic_model_params,\n     )\n@@ -421,12 +430,12 @@\n     # set up structured output support based on return type annotation\n \n     if sig.return_annotation is inspect.Parameter.empty and structured_output is True:\n-        raise InvalidSignature(f\"Function {func.__name__}: return annotation required for structured output\")\n+        raise InvalidSignature(f\"Function {func_name}: return annotation required for structured output\")\n \n     try:\n         inspected_return_ann = inspect_annotation(sig.return_annotation, annotation_source=AnnotationSource.FUNCTION)\n     except ForbiddenQualifier as e:\n-        raise InvalidSignature(f\"Function {func.__name__}: return annotation contains an invalid type qualifier\") from e\n+        raise InvalidSignature(f\"Function {func_name}: return annotation contains an invalid type qualifier\") from e\n \n     return_type_expr = inspected_return_ann.type\n \n@@ -462,7 +471,7 @@\n             isinstance(a, type) and issubclass(a, CallToolResult) for a in residual if a is not type(None)\n         ):\n             raise InvalidSignature(\n-                f\"Function {func.__name__}: CallToolResult cannot be used in Union or Optional types. \"\n+                f\"Function {func_name}: CallToolResult cannot be used in Union or Optional types. \"\n                 \"To return empty results, use: CallToolResult(content=[])\"\n             )\n \n@@ -500,7 +509,7 @@\n         # structured_output=True still forces one.\n         return FuncMetadata(arg_model=arguments_model)\n \n-    output_model, wrap_output = _create_output_model(original_annotation, return_type_expr, func.__name__)\n+    output_model, wrap_output = _create_output_model(original_annotation, return_type_expr, func_name)\n \n     if output_model is not None:\n         try:\n@@ -525,12 +534,12 @@\n             #   arrives wrapped in a ValidationError when raised during FuncMetadata construction\n             # SchemaError: When Pydantic can't build a schema\n             # ValidationError: When validation fails\n-            logger.info(f\"Cannot create schema for type {return_type_expr} in {func.__name__}: {type(e).__name__}: {e}\")\n+            logger.info(f\"Cannot create schema for type {return_type_expr} in {func_name}: {type(e).__name__}: {e}\")\n \n     if structured_output is True:\n         # Model creation failed or produced warnings - no structured output\n         raise InvalidSignature(\n-            f\"Function {func.__name__}: return type {return_type_expr} is not serializable for structured output\"\n+            f\"Function {func_name}: return type {return_type_expr} is not serializable for structured output\"\n         )\n \n     return FuncMetadata(arg_model=arguments_model)"
+    },
+    {
+      "id": "BUG-3",
+      "title": "FuncMetadata.pre_parse_json silently corrupts 'null' to None and rejects JSON strings on NewType, StrEnum, and string Literal parameters",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit cd57da6df introduced `_takes_text()` and `_input_types()` to stop `pre_parse_json()` from JSON-decoding text sent to `str | None`, but checked exact `str in input_types` without unwrapping `typing.NewType`, `Literal[...]`, or `StrEnum` subclasses; because line 314 skips `str | int | float` but not `None`, `'null'` silently mutates into `None`.",
+      "token_distance_bridged": 164106,
+      "origin_commit": {
+        "sha": "cd57da6dfb8489b71f35f860557bc15e03cd58f0",
+        "date": "2026-12-14",
+        "subject": "Stop decoding JSON text sent to optional string parameters (#4082)",
+        "tok_offset": 652247,
+        "excerpt": "Subject: Stop decoding JSON text sent to optional string parameters (#4082)\nAuthor: Max\n---\n .../server/mcpserver/utilities/func_metadata.py    | 30 ++++++++-\n tests/server/mcpserver/test_func_metadata.py       | 75 +++++++++++++++++++++-\n 2 files changed, 102 insertions(+), 3 deletions(-)\n\ndiff --git a/src/mcp/server/mcpserver/utilities/func_metadata.py b/src/mcp/server/mcpserver/utilities/func_metadata.py\nindex dd2477bc..5442b6e3 100644\n--- a/src/mcp/server/mcpserver/utilities/func_metadata.py\n+++ b/src/mcp/server/mcpserver/utilities/func_metadata.py\n@@ -4,6 +4,7 @@ import json\n import sys\n from collections.abc import Awaitable, Callable, Sequence\n from itertools import chain\n+from types import NoneType\n from typing import Annotated, Any,"
+      },
+      "live_bug": {
+        "file": "src/mcp/server/mcpserver/utilities/func_metadata.py",
+        "lines": "70-91",
+        "tok_offset": 488141,
+        "code_excerpt": "def _input_types(annotation: Any, metadata: Sequence[Any] = (), seen: Sequence[Any] = ()) -> list[Any]:\n    \"\"\"The types an annotation accepts, looking through `Annotated`, type aliases and unions.\"\"\"\n    # Metadata that gets the raw input (a before, wrap or plain validator, say) may accept anything.\n    if any(hasattr(m, \"__get_pydantic_core_schema__\") and not isinstance(m, AfterValidator) for m in metadata):\n        return [Any]\n    if is_typealiastype(annotation) and annotation not in seen:\n        return _input_types(annotation.__value__, seen=[*seen, annotation])\n    origin, args = get_origin(annotation), get_args(annotation)\n    if origin is Annotated:\n        return _input_types(args[0], args[1:], seen)\n    if is_union_origin(origin):\n        return [input_type for arg in args for input_type in _input_types(arg, seen=seen)]\n    return [annotation]\n\n\ndef _takes_text(field: FieldInfo) -> bool:\n    \"\"\"Whether a string sent for this field is the value itself, rather than possibly JSON to decode.\"\"\"\n    if field.annotation is str:\n        return True\n    input_types = _input_types(field.annotation, field.metadata)\n    return str in input_types and all(t in (str, int, float, bool, NoneType) for t in input_types)\n"
+      },
+      "repro_script_path": "data/repros/repro_mcp__python-sdk.py",
+      "repro_verified": true,
+      "repro_stdout": "Loaded mcp from: /Volumes/ExternalSSD/Projects/_savant_targets/mcp__python-sdk/src/mcp\n=== BUG-3: FuncMetadata.pre_parse_json / _takes_text corrupts 'null' and JSON strings on text types ===\n[BUG-3a REPRODUCED] Passing string 'null' to `NewType('FilterExpr', str) | None` and `Literal['[1, 2]', 'null', 'other'] | None` silently corrupted values to: {'expr': None, 'lit': None, 'mode': <_ReproMode.RAW: 'raw'>}\n[BUG-3b REPRODUCED] Passing '{\"id\": 42}' to `NewType('FilterExpr', str) | None` raised ValidationError (string_type) because pre_parse_json decoded it into a dict.\n[BUG-3c REPRODUCED] Passing valid member '[1, 2]' to `lit` raised ValidationError (literal_error).\n[BUG-3c REPRODUCED] Passing valid member '[1, 2]' to `mode` raised ValidationError (enum).",
+      "fix_patch": "--- a/src/mcp/server/mcpserver/utilities/func_metadata.py\n+++ b/src/mcp/server/mcpserver/utilities/func_metadata.py\n@@ -5,7 +5,7 @@\n from collections.abc import Awaitable, Callable, Sequence\n from itertools import chain\n from types import NoneType\n-from typing import Annotated, Any, NotRequired, Union, cast, get_args, get_origin\n+from typing import Annotated, Any, Literal, NotRequired, Union, cast, get_args, get_origin\n \n import anyio\n import anyio.to_thread\n@@ -74,12 +74,20 @@\n         return [Any]\n     if is_typealiastype(annotation) and annotation not in seen:\n         return _input_types(annotation.__value__, seen=[*seen, annotation])\n+    if hasattr(annotation, \"__supertype__\") and annotation not in seen:\n+        return _input_types(annotation.__supertype__, seen=[*seen, annotation])\n     origin, args = get_origin(annotation), get_args(annotation)\n     if origin is Annotated:\n         return _input_types(args[0], args[1:], seen)\n     if is_union_origin(origin):\n         return [input_type for arg in args for input_type in _input_types(arg, seen=seen)]\n+    if origin is Literal:\n+        return [type(arg) for arg in args]\n     return [annotation]\n+\n+\n+def _is_scalar_or_text_type(tp: Any) -> bool:\n+    return isinstance(tp, type) and issubclass(tp, (str, int, float, bool, NoneType))\n \n \n def _takes_text(field: FieldInfo) -> bool:\n@@ -87,7 +95,9 @@\n     if field.annotation is str:\n         return True\n     input_types = _input_types(field.annotation, field.metadata)\n-    return str in input_types and all(t in (str, int, float, bool, NoneType) for t in input_types)\n+    return any(isinstance(t, type) and issubclass(t, str) for t in input_types) and all(\n+        _is_scalar_or_text_type(t) for t in input_types\n+    )\n \n \n class UntitledJsonSchema(GenerateJsonSchema):"
+    },
+    {
+      "id": "BUG-4",
+      "title": "ClientAuthenticator uses case-sensitive 'Basic ' header checks, rejecting RFC 9110 lowercase Basic auth recognized by _challenge.py",
+      "severity": "medium",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit 89e3cbb81 refactored `ClientAuthenticator` around `auth_header.startswith('Basic ')` and `removeprefix('Basic ')`, while commit affe3bbed later added `basic_challenge_headers()` in `_challenge.py` using `scheme.lower() == 'basic'`; bridged across 392k tokens, `/token` and `/revoke` reject valid `Authorization: basic <b64>` requests with a 401 Basic challenge loop.",
+      "token_distance_bridged": 391801,
+      "origin_commit": {
+        "sha": "89e3cbb81fe8f2001c37aa6f821fe0a6b1ef7e34",
+        "date": "2026-12-11",
+        "subject": "Accept client credentials sent only in the Basic header, and public clients at /revoke (#4018)",
+        "tok_offset": 789068,
+        "excerpt": "Subject: Accept client credentials sent only in the Basic header, and public clients at /revoke (#4018)\nAuthor: Max\n---\n src/mcp/server/auth/handlers/revoke.py        |   7 +-\n src/mcp/server/auth/handlers/token.py         |   4 +-\n src/mcp/server/auth/middleware/client_auth.py |  35 ++++----\n tests/interaction/_requirements.py            |  18 +++++\n tests/interaction/auth/_harness.py            |   3 +-\n tests/interaction/auth/_provider.py           |   6 +-\n tests/interaction/auth/test_as_handlers.py    | 110 ++++++++++++++++++++++++--\n 7 files changed, 150 insertions(+), 33 deletions(-)\n\ndiff --git a/src/mcp/server/auth/handlers/revoke.py b/src/mcp/server/auth/handlers/revoke.py\nindex 4efd1540..fcfa87a7 100644\n--- a/src/mcp/server/auth/"
+      },
+      "live_bug": {
+        "file": "src/mcp/server/auth/middleware/client_auth.py",
+        "lines": "53-76",
+        "tok_offset": 397267,
+        "code_excerpt": "        form_data = await request.form()\n        auth_header = request.headers.get(\"Authorization\", \"\")\n        client_id = form_data.get(\"client_id\")\n        # The id may be only in the Basic header (RFC 6749 §2.3.1). That identifies any client;\n        # its registered auth method still decides where the secret is read from.\n        if not client_id and auth_header.startswith(\"Basic \"):\n            client_id, _ = _decode_basic_credentials(auth_header)\n        if not client_id:\n            raise AuthenticationError(\"Missing client_id\")\n\n        client = await self.provider.get_client(str(client_id))\n        if not client:\n            raise AuthenticationError(\"Invalid client_id\")  # pragma: no cover\n\n        request_client_secret: str | None = None\n\n        if client.token_endpoint_auth_method == \"client_secret_basic\":\n            if not auth_header.startswith(\"Basic \"):\n                raise AuthenticationError(\"Missing or invalid Basic authentication in Authorization header\")\n\n            basic_client_id, request_client_secret = _decode_basic_credentials(auth_header)\n            if basic_client_id != client_id:\n                raise AuthenticationError(\"Client ID mismatch in Basic auth\")\n"
+      },
+      "repro_script_path": "data/repros/repro_mcp__python-sdk.py",
+      "repro_verified": true,
+      "repro_stdout": "Loaded mcp from: /Volumes/ExternalSSD/Projects/_savant_targets/mcp__python-sdk/src/mcp\n=== BUG-4: ClientAuthenticator rejects RFC 9110 lowercase 'basic' auth while _challenge recognizes it ===\n[BUG-4 REPRODUCED] basic_challenge_headers recognized lowercase 'basic' ({'WWW-Authenticate': 'Basic realm=\"mcp\"'}), but ClientAuthenticator rejected valid credentials with AuthenticationError('Missing client_id').",
+      "fix_patch": "--- a/src/mcp/server/auth/middleware/client_auth.py\n+++ b/src/mcp/server/auth/middleware/client_auth.py\n@@ -55,7 +55,7 @@\n         client_id = form_data.get(\"client_id\")\n         # The id may be only in the Basic header (RFC 6749 §2.3.1). That identifies any client;\n         # its registered auth method still decides where the secret is read from.\n-        if not client_id and auth_header.startswith(\"Basic \"):\n+        if not client_id and _extract_basic_payload(auth_header) is not None:\n             client_id, _ = _decode_basic_credentials(auth_header)\n         if not client_id:\n             raise AuthenticationError(\"Missing client_id\")\n@@ -67,7 +67,7 @@\n         request_client_secret: str | None = None\n \n         if client.token_endpoint_auth_method == \"client_secret_basic\":\n-            if not auth_header.startswith(\"Basic \"):\n+            if _extract_basic_payload(auth_header) is None:\n                 raise AuthenticationError(\"Missing or invalid Basic authentication in Authorization header\")\n \n             basic_client_id, request_client_secret = _decode_basic_credentials(auth_header)\n@@ -110,10 +110,20 @@\n         return client\n \n \n+def _extract_basic_payload(auth_header: str) -> str | None:\n+    scheme, sep, payload = auth_header.partition(\" \")\n+    if not sep or scheme.lower() != \"basic\":\n+        return None\n+    return payload.strip()\n+\n+\n def _decode_basic_credentials(auth_header: str) -> tuple[str, str]:\n     \"\"\"Decode `Basic base64(client_id:client_secret)`, URL-decoding both parts per RFC 6749 §2.3.1.\"\"\"\n+    payload = _extract_basic_payload(auth_header)\n+    if not payload:\n+        raise AuthenticationError(\"Invalid Basic authentication header\")\n     try:\n-        decoded = base64.b64decode(auth_header.removeprefix(\"Basic \")).decode(\"utf-8\")\n+        decoded = base64.b64decode(payload).decode(\"utf-8\")\n         client_id, client_secret = decoded.split(\":\", 1)\n     except ValueError as exc:\n         raise AuthenticationError(\"Invalid Basic authentication header\") from exc"
+    },
+    {
+      "id": "BUG-5",
+      "title": "OAuthClientProvider._auth_flow overwrites client_metadata.scope in-place before checking _step_up_declined, wiping SEP-2350 scope state",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 133113165 (SEP-2350, 1.07M tokens back in commit history) made `client_metadata.scope` the persistent accumulator for requested scopes such as `offline_access` that servers omit from `tokens.scope`; commit ec8511388 later assigned `client_metadata.scope = await self._apply_select_scopes(scope)` before checking `_step_up_declined()`, permanently wiping `client_metadata.scope` when a 403 step-up challenge is declined.",
+      "token_distance_bridged": 1066981,
+      "origin_commit": {
+        "sha": "13311316502a1aab549f7226ffcab3fc3da7ef45",
+        "date": "2026-06-20",
+        "subject": "Union previously requested scopes on step-up re-authorization (SEP-2350) (#2931)",
+        "tok_offset": 1354050,
+        "excerpt": "Subject: Union previously requested scopes on step-up re-authorization (SEP-2350) (#2931)\nAuthor: Marcelo Trylesinski\n---\n docs/migration.md                        |  4 ++\n src/mcp/client/auth/oauth2.py            | 11 +++-\n src/mcp/client/auth/utils.py             | 22 ++++++++\n tests/client/test_auth.py                | 88 +++++++++++++++++++++++++++++---\n tests/interaction/_requirements.py       |  9 ++++\n tests/interaction/auth/test_lifecycle.py | 29 +++++++++++\n 6 files changed, 155 insertions(+), 8 deletions(-)\n\ndiff --git a/docs/migration.md b/docs/migration.md\nindex 88d6d53b..4fa9260b 100644\n--- a/docs/migration.md\n+++ b/docs/migration.md\n@@ -1322,6 +1322,10 @@ If you relied on extra fields round-tripping through MCP types, move tha"
+      },
+      "live_bug": {
+        "file": "src/mcp/client/auth/oauth2.py",
+        "lines": "892-900",
+        "tok_offset": 287069,
+        "code_excerpt": "                    # SEP-2350: union previously requested scopes with the newly challenged ones so\n                    # escalating one operation keeps the others' grants, folding in the granted\n                    # scope read above since client_metadata.scope is not reloaded on a restart.\n                    prior_scope = union_scopes(self.context.client_metadata.scope, granted_scope)\n                    scope = union_scopes(prior_scope, challenged_scope) if step_up else challenged_scope\n                    self.context.client_metadata.scope = await self._apply_select_scopes(scope)\n                    if step_up and self._step_up_declined(scope):\n                        return\n"
+      },
+      "repro_script_path": "data/repros/repro_mcp__python-sdk.py",
+      "repro_verified": true,
+      "repro_stdout": "Loaded mcp from: /Volumes/ExternalSSD/Projects/_savant_targets/mcp__python-sdk/src/mcp\n=== BUG-5: OAuthClientProvider step-up decline permanently mutates client_metadata.scope ===\n[BUG-5 REPRODUCED] Declining 403 step-up challenge for 'admin' wiped client_metadata.scope from 'read write offline_access' to None, losing 'offline_access' on subsequent SEP-2350 step-up operations.",
+      "fix_patch": "--- a/src/mcp/client/auth/oauth2.py\n+++ b/src/mcp/client/auth/oauth2.py\n@@ -752,10 +752,10 @@\n         # Remove duplicates: on a step-up the callback receives the scopes it added earlier and may add them again.\n         return \" \".join(dict.fromkeys(selected)) or None\n \n-    def _step_up_declined(self, offered_scope: str | None) -> bool:\n+    def _step_up_declined(self, offered_scope: str | None, selected_scope: str | None) -> bool:\n         \"\"\"Whether `select_scopes` left out an offered scope and chose none that the current token lacks.\"\"\"\n         tokens = self.context.current_tokens\n-        selected = set((self.context.client_metadata.scope or \"\").split())\n+        selected = set((selected_scope or \"\").split())\n         if tokens is None or selected.issuperset((offered_scope or \"\").split()):\n             return False\n         # `offline_access` gives no access to the resource, and a token response may not list it.\n@@ -894,9 +894,10 @@\n                     # scope read above since client_metadata.scope is not reloaded on a restart.\n                     prior_scope = union_scopes(self.context.client_metadata.scope, granted_scope)\n                     scope = union_scopes(prior_scope, challenged_scope) if step_up else challenged_scope\n-                    self.context.client_metadata.scope = await self._apply_select_scopes(scope)\n-                    if step_up and self._step_up_declined(scope):\n+                    selected_scope = await self._apply_select_scopes(scope)\n+                    if step_up and self._step_up_declined(scope, selected_scope):\n                         return\n+                    self.context.client_metadata.scope = selected_scope\n \n                     # Step 4: Register client or use URL-based client ID (CIMD)\n                     if not self.context.client_info:"
+    }
+  ]
+}

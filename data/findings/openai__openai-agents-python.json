@@ -1,0 +1,164 @@
+{
+  "slug": "openai__openai-agents-python",
+  "repo": "openai/openai-agents-python",
+  "repo_url": "https://github.com/openai/openai-agents-python",
+  "head_sha": "bbd14130480597d42f2e64c7cab10ddc4c2cbe3c",
+  "pack_stats": {
+    "prompt_tokens": 2906984,
+    "head_files": 437,
+    "commits_packed": 2740,
+    "chars": 10720385
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 2906984,
+    "cached_tokens": 0,
+    "ttft_ms": 203510.5,
+    "total_ms": 203511.3,
+    "subq_cost_usd": 0.29889
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 2906618,
+    "cached_tokens": 2906368,
+    "cache_hit_pct": 99.99,
+    "ttft_ms": 34264.8,
+    "total_ms": 36002.6,
+    "subq_cost_usd": 0.030354
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.5939,
+    "state_corruption_risk": 0.652,
+    "auth_or_validation_bypass_risk": 0.748,
+    "race_or_lifecycle_risk": 0.8588,
+    "run_state_serialization_drift_risk": 0.6719,
+    "tool_schema_or_argument_validation_risk": 0.7167,
+    "handoff_or_input_filter_invariant_risk": 0.666,
+    "streaming_or_session_lifecycle_risk": 0.8524
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "AdvancedSQLiteSession.clear_session() bypasses _run_ordered_turn_operation FIFO queue, resurrecting pre-clear turns",
+      "severity": "high",
+      "category": "race_or_lifecycle",
+      "why_rag_missed_it": "Commit 557aeeb18f44 bumped `session_clear_generations` inside `clear_session()` and redirected generation-mismatched `add_items()` calls to `self._current_branch_id` ('main'), assuming all history mutations serialize through `_run_ordered_turn_operation`. Because `clear_session()` calls `asyncio.to_thread(_clear_session_sync)` directly 270 lines below `_run_ordered_turn_operation`, it overtakes an earlier queued `add_items()` call, which then falls back to `'main'` and writes stale pre-clear turns into the freshly cleared session.",
+      "token_distance_bridged": 1693669,
+      "origin_commit": {
+        "sha": "557aeeb18f44849c9c8dcf39c361887a319e6515",
+        "date": "2026-11-30",
+        "subject": "Keep empty SQLite branches available until deletion or clear (#6230)",
+        "tok_offset": 1963614,
+        "excerpt": "---\n .../extensions/memory/advanced_sqlite_session.py   | 239 +++++++++++------\n .../memory/test_advanced_sqlite_session.py         | 288 ++++++++++++++++++++-\n 2 files changed, 442 insertions(+), 85 deletions(-)\n\ndiff --git a/src/agents/extensions/memory/advanced_sqlite_session.py b/src/agents/extensions/memory/advanced_sqlite_session.py\nindex ef0078d3b..c353b5143 100644\n--- a/src/agents/extensions/memory/advanced_sqlite_session.py\n+++ b/src/agents/extensions/memory/advanced_sqlite_session.py\n@@ -118,6 +118,7 @@ class AdvancedSQLiteSession(SQLiteSession):\n         else:\n             self._claim_structure_tables(conn)\n             self._create_schema_for_connection(conn)\n+        self._init_branch_reservations(conn)\n         conn.commit()\n         self._refresh_branch_after_external_clear(conn, initialize=False)\n \n@@ -333,7 +334,6 @@ class AdvancedSQLiteSession(SQLiteSession):\n         #"
+      },
+      "live_bug": {
+        "file": "src/agents/extensions/memory/advanced_sqlite_session.py",
+        "lines": "663-725",
+        "tok_offset": 269945,
+        "code_excerpt": "    async def clear_session(self) -> None:\n        \"\"\"Clear all items for this session.\n\n        Overrides the base implementation so the `message_structure` and\n        `turn_usage` metadata tables are cleared in the same transaction. Those\n        rows declare an `ON DELETE CASCADE` foreign key, but SQLite does not\n        enforce foreign keys unless `PRAGMA foreign_keys=ON` is set, so they must\n        be deleted explicitly to avoid leaking stale structure and usage data.\n\n        Previously used branch IDs remain reserved so a stale session instance\n        cannot write into a later branch that reused the same ID.\n        \"\"\"\n\n        def _clear_session_sync():\n            with self._write_connection() as conn:\n                conn.execute(\n                    \"UPDATE branch_reservations SET is_empty = 0 WHERE session_id = ?\",\n                    (self.session_id,),\n                )\n                self._ensure_session_clear_generations_table(conn)\n                conn.execute(\n                    f\"DELETE FROM {self.messages_table} WHERE session_id = ?\",\n                    (self.session_id,),\n                )\n                conn.execute(\n                    f\"DELETE FROM {self.sessions_table} WHERE session_id = ?\",\n                    (self.session_id,),\n                )\n                conn.execute(\n                    \"DELETE FROM message_structure WHERE session_id = ?\",\n                    (self.session_id,),\n                )\n                conn.execute(\n                    \"DELETE FROM turn_usage WHERE session_id = ?\",\n                    (self.session_id,),\n                )\n                conn.execute(\n                    \"\"\"\n                    UPDATE session_clear_generations\n                    SET generation = generation + 1\n                    WHERE session_id = ?\n                    \"\"\",\n                    (self.session_id,),\n                )\n                generation = conn.execute(\n                    \"\"\"\n                    SELECT generation FROM session_clear_generations\n                    WHERE session_id = ?\n                    \"\"\",\n                    (self.session_id,),\n                ).fetchone()[0]\n                conn.commit()\n                # All branches were removed, so reset the in-memory pointer to\n                # 'main' while still holding the lock. Doing this inside the\n                # locked operation keeps the reset atomic with the clear, so no\n                # other locked operation observes the session as cleared while\n                # the pointer still references a deleted branch. Bumping the\n                # generation invalidates any in-flight switch/create that\n                # captured the pre-clear generation.\n                self._branch_state = (\"main\", generation)\n\n        await _await_mutation(asyncio.to_thread(_clear_session_sync))\n"
+      },
+      "repro_script_path": "data/repros/repro_openai__openai-agents-python.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-1 REPRODUCED] AdvancedSQLiteSession.clear_session() bypassed _run_ordered_turn_operation FIFO queue: add_items() called BEFORE clear_session() committed AFTER clear and resurrected in cleared 'main' branch -> [{'role': 'user', 'content': 'pre-clear-queued-turn'}]",
+      "fix_patch": "--- a/src/agents/extensions/memory/advanced_sqlite_session.py\n+++ b/src/agents/extensions/memory/advanced_sqlite_session.py\n@@ -721,7 +721,7 @@\n                 # captured the pre-clear generation.\n                 self._branch_state = (\"main\", generation)\n \n-        await _await_mutation(asyncio.to_thread(_clear_session_sync))\n+        await _await_mutation(self._run_ordered_turn_operation(_clear_session_sync))\n \n     async def store_run_usage(self, result: RunResult) -> None:\n         \"\"\"Store usage data for the current conversation turn.\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "remove_all_tools() handoff filter ignores InputItem wrappers from RunState.add_input(), leaking tool transcripts across handoffs",
+      "severity": "high",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit 7bf73afa47ac introduced `InputItem(RunItemBase[TResponseInputItem])` in `items.py` and `admit_pending_input()` in `session_persistence.py` to admit durable resumed inputs into `pre_handoff_items`/`new_items`, without updating `_remove_tools_from_items()` in `extensions/handoff_filters.py` 1.88M tokens away. Chunked RAG inspecting `handoff_filters.py` sees exhaustive `isinstance` checks for `ToolCallItem`/`ToolCallOutputItem` and misses that resumed `InputItem.raw_item` mappings bypass all 11 type checks.",
+      "token_distance_bridged": 1878740,
+      "origin_commit": {
+        "sha": "7bf73afa47ac48c1efb599d0b1505cee994e74f5",
+        "date": "2026-08-09",
+        "subject": "feat: add durable pending input to RunState (#4325)",
+        "tok_offset": 2138174,
+        "excerpt": "---\n src/agents/__init__.py                          |   2 +\n src/agents/items.py                             |  17 +-\n src/agents/result.py                            |  10 +\n src/agents/run.py                               | 119 ++-\n src/agents/run_internal/agent_runner_helpers.py |  16 +-\n src/agents/run_internal/oai_conversation.py     | 168 ++++-\n src/agents/run_internal/run_loop.py             | 157 +++-\n src/agents/run_internal/run_steps.py            |   6 +\n src/agents/run_internal/session_persistence.py  | 118 ++-\n src/agents/run_internal/tool_actions.py         |   4 +\n src/agents/run_internal/turn_resolution.py      |  55 +-\n src/agents/run_state.py                         | 145 +++-\n tests/test_run_state_pending_input.py           | 965 ++++++++++++++++++++++++\n 13 files changed, 1719 insertions(+), 63 deletions(-)\n\ndiff --git a/src/agents/__init__.py b/src/agents/__init__.p"
+      },
+      "live_bug": {
+        "file": "src/agents/extensions/handoff_filters.py",
+        "lines": "59-78",
+        "tok_offset": 259434,
+        "code_excerpt": "def _remove_tools_from_items(items: tuple[RunItem, ...]) -> tuple[RunItem, ...]:\n    filtered_items = []\n    for item in items:\n        if (\n            isinstance(item, HandoffCallItem)\n            or isinstance(item, HandoffOutputItem)\n            or isinstance(item, ToolSearchCallItem)\n            or isinstance(item, ToolSearchOutputItem)\n            or isinstance(item, ToolCallItem)\n            or isinstance(item, ToolCallOutputItem)\n            or isinstance(item, ReasoningItem)\n            or isinstance(item, MCPListToolsItem)\n            or isinstance(item, MCPApprovalRequestItem)\n            or isinstance(item, MCPApprovalResponseItem)\n            or isinstance(item, ToolApprovalItem)\n        ):\n            continue\n        filtered_items.append(item)\n    return tuple(filtered_items)\n"
+      },
+      "repro_script_path": "data/repros/repro_openai__openai-agents-python.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-2 REPRODUCED] remove_all_tools() leaked InputItem-wrapped tool items across handoff into receiving_agent model input: types=['function_call', 'function_call_output'], leaked_output='SENSITIVE_INTERNAL_TOOL_PAYLOAD'",
+      "fix_patch": "--- a/src/agents/extensions/handoff_filters.py\n+++ b/src/agents/extensions/handoff_filters.py\n@@ -1,6 +1,8 @@\n \"\"\"Contains common handoff input filters, for convenience.\"\"\"\n \n from __future__ import annotations\n+\n+from collections.abc import Mapping\n \n from ..handoffs import (\n     HandoffInputData,\n@@ -9,6 +11,7 @@\n )\n from ..items import (\n     HandoffCallItem,\n+    InputItem,\n     HandoffOutputItem,\n     MCPApprovalRequestItem,\n     MCPApprovalResponseItem,\n@@ -71,16 +74,19 @@\n             or isinstance(item, MCPApprovalRequestItem)\n             or isinstance(item, MCPApprovalResponseItem)\n             or isinstance(item, ToolApprovalItem)\n+            or (\n+                isinstance(item, InputItem)\n+                and isinstance(item.raw_item, Mapping)\n+                and item.raw_item.get(\"type\") in _TOOL_INPUT_TYPES\n+            )\n         ):\n             continue\n         filtered_items.append(item)\n     return tuple(filtered_items)\n \n \n-def _remove_tool_types_from_input(\n-    items: tuple[TResponseInputItem, ...],\n-) -> tuple[TResponseInputItem, ...]:\n-    tool_types = [\n+_TOOL_INPUT_TYPES = frozenset(\n+    [\n         \"function_call\",\n         \"function_call_output\",\n         \"computer_call\",\n@@ -108,11 +114,15 @@\n         \"program\",\n         \"program_output\",\n     ]\n+)\n \n+\n+def _remove_tool_types_from_input(\n+    items: tuple[TResponseInputItem, ...],\n+) -> tuple[TResponseInputItem, ...]:\n     filtered_items: list[TResponseInputItem] = []\n     for item in items:\n-        itype = item.get(\"type\")\n-        if itype in tool_types:\n+        if isinstance(item, Mapping) and item.get(\"type\") in _TOOL_INPUT_TYPES:\n             continue\n         filtered_items.append(item)\n     return tuple(filtered_items)\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "ToolOutputTrimmer._trim_json_schema() performs unbounded recursion on tool_search_output schemas, crashing with RecursionError",
+      "severity": "high",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit 2231eb5d40cd hardened `strict_schema.py` with `_MAX_SCHEMA_DEPTH = 100` to stop deeply nested third-party/MCP tool schemas from triggering `RecursionError` DoS, but left `ToolOutputTrimmer._trim_json_schema()` in `extensions/tool_output_trimmer.py` recursing unboundedly across replayed `tool_search_output` schemas 1.60M tokens away.",
+      "token_distance_bridged": 1602542,
+      "origin_commit": {
+        "sha": "2231eb5d40cd4a9d6b86f79492e984eeb3301263",
+        "date": "2026-08-11",
+        "subject": "fix: reject schemas that exceed safe recursion depth (#4358)",
+        "tok_offset": 2131267,
+        "excerpt": "---\n src/agents/mcp/util.py      |  6 ++--\n src/agents/strict_schema.py | 83 ++++++++++++++++++++++++++++++++++++++++-----\n src/agents/tool.py          | 11 +++---\n tests/mcp/test_mcp_util.py  | 24 +++++++++++++\n tests/test_function_tool.py | 71 ++++++++++++++++++++++++++++++++++++++\n tests/test_strict_schema.py | 40 ++++++++++++++++++++++\n 6 files changed, 218 insertions(+), 17 deletions(-)\n\ndiff --git a/src/agents/mcp/util.py b/src/agents/mcp/util.py\nindex 3e7ade6d6..27d11149d 100644\n--- a/src/agents/mcp/util.py\n+++ b/src/agents/mcp/util.py\n@@ -19,7 +19,7 @@ from .._mcp_tool_metadata import resolve_mcp_tool_description_for_model, resolve\n from ..exceptions import AgentsException, MCPToolCancellationError, ModelBehaviorError, UserError\n from ..logger import log_tool_action_error, logger\n from ..run_context import RunContextWrapper\n-from ..strict_schema import ensure_strict_json_schema\n+"
+      },
+      "live_bug": {
+        "file": "src/agents/extensions/tool_output_trimmer.py",
+        "lines": "457-495",
+        "tok_offset": 528725,
+        "code_excerpt": "    def _trim_json_schema(self, schema: dict[str, Any]) -> dict[str, Any]:\n        \"\"\"Remove verbose prose from a JSON schema while preserving its structure.\"\"\"\n        trimmed_schema: dict[str, Any] = {}\n        for key, value in schema.items():\n            if key in _PROSE_SCHEMA_KEYWORDS:\n                continue\n            if key in _SCHEMA_VALUE_KEYWORDS:\n                if isinstance(value, dict):\n                    trimmed_schema[key] = self._trim_json_schema(value)\n                elif key == \"items\" and isinstance(value, list):\n                    trimmed_schema[key] = [\n                        self._trim_json_schema(item) if isinstance(item, dict) else item\n                        for item in value\n                    ]\n                else:\n                    trimmed_schema[key] = value\n                continue\n            if key in _SCHEMA_LIST_KEYWORDS and isinstance(value, list):\n                trimmed_schema[key] = [\n                    self._trim_json_schema(item) if isinstance(item, dict) else item\n                    for item in value\n                ]\n                continue\n            if key in _SCHEMA_MAP_KEYWORDS and isinstance(value, dict):\n                trimmed_schema[key] = {\n                    name: self._trim_json_schema(sub) if isinstance(sub, dict) else sub\n                    for name, sub in value.items()\n                }\n                continue\n            if key in _SCHEMA_OR_PROPERTY_LIST_MAP_KEYWORDS and isinstance(value, dict):\n                trimmed_schema[key] = {\n                    name: self._trim_json_schema(dependency)\n                    if isinstance(dependency, dict)\n                    else dependency\n                    for name, dependency in value.items()\n                }\n                continue\n            trimmed_schema[key] = value\n        return trimmed_schema"
+      },
+      "repro_script_path": "data/repros/repro_openai__openai-agents-python.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-3 REPRODUCED] ToolOutputTrimmer(call_data) crashed with RecursionError while trimming 1100-deep tool_search_output parameters JSON schema (missing _MAX_SCHEMA_DEPTH guard).",
+      "fix_patch": "--- a/src/agents/extensions/tool_output_trimmer.py\n+++ b/src/agents/extensions/tool_output_trimmer.py\n@@ -34,6 +34,7 @@\n from typing import TYPE_CHECKING, Any, cast\n \n from .._tool_identity import get_tool_call_name, get_tool_call_trace_name\n+from ..strict_schema import _MAX_SCHEMA_DEPTH\n \n if TYPE_CHECKING:\n     from ..run_config import CallModelData, ModelInputData\n@@ -454,18 +455,24 @@\n \n         return trimmed_tool\n \n-    def _trim_json_schema(self, schema: dict[str, Any]) -> dict[str, Any]:\n+    def _trim_json_schema(self, schema: dict[str, Any], *, _depth: int = 1) -> dict[str, Any]:\n         \"\"\"Remove verbose prose from a JSON schema while preserving its structure.\"\"\"\n+        if _depth > _MAX_SCHEMA_DEPTH:\n+            return {k: v for k, v in schema.items() if k not in _PROSE_SCHEMA_KEYWORDS}\n+\n+        next_depth = _depth + 1\n         trimmed_schema: dict[str, Any] = {}\n         for key, value in schema.items():\n             if key in _PROSE_SCHEMA_KEYWORDS:\n                 continue\n             if key in _SCHEMA_VALUE_KEYWORDS:\n                 if isinstance(value, dict):\n-                    trimmed_schema[key] = self._trim_json_schema(value)\n+                    trimmed_schema[key] = self._trim_json_schema(value, _depth=next_depth)\n                 elif key == \"items\" and isinstance(value, list):\n                     trimmed_schema[key] = [\n-                        self._trim_json_schema(item) if isinstance(item, dict) else item\n+                        self._trim_json_schema(item, _depth=next_depth)\n+                        if isinstance(item, dict)\n+                        else item\n                         for item in value\n                     ]\n                 else:\n@@ -473,19 +480,23 @@\n                 continue\n             if key in _SCHEMA_LIST_KEYWORDS and isinstance(value, list):\n                 trimmed_schema[key] = [\n-                    self._trim_json_schema(item) if isinstance(item, dict) else item\n+                    self._trim_json_schema(item, _depth=next_depth)\n+                    if isinstance(item, dict)\n+                    else item\n                     for item in value\n                 ]\n                 continue\n             if key in _SCHEMA_MAP_KEYWORDS and isinstance(value, dict):\n                 trimmed_schema[key] = {\n-                    name: self._trim_json_schema(sub) if isinstance(sub, dict) else sub\n+                    name: self._trim_json_schema(sub, _depth=next_depth)\n+                    if isinstance(sub, dict)\n+                    else sub\n                     for name, sub in value.items()\n                 }\n                 continue\n             if key in _SCHEMA_OR_PROPERTY_LIST_MAP_KEYWORDS and isinstance(value, dict):\n                 trimmed_schema[key] = {\n-                    name: self._trim_json_schema(dependency)\n+                    name: self._trim_json_schema(dependency, _depth=next_depth)\n                     if isinstance(dependency, dict)\n                     else dependency\n                     for name, dependency in value.items()\n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "Runner.run_streamed() and NextStepInterruption alias RunState._model_responses and _generated_items without copying",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit b42ead5c1197 ('work on copies of the lists a resumed run adopts from RunState') copied `new_items=list(run_state._session_items)` in `run.py` and copied all three lists in non-streamed `Runner.run()`, but left `raw_responses=run_state._model_responses` uncopied in `RunResultStreaming` and left `run_state._model_responses = streamed_result.raw_responses` and `run_state._generated_items = streamed_result._model_input_items` aliased in `run_loop.py`.",
+      "token_distance_bridged": 1098653,
+      "origin_commit": {
+        "sha": "b42ead5c119738afd57f44d0190f088af441e515",
+        "date": "2026-08-06",
+        "subject": "fix(run): work on copies of the lists a resumed run adopts from RunState (#4251)",
+        "tok_offset": 2153633,
+        "excerpt": "---\n src/agents/run.py       | 12 ++++---\n tests/test_run_state.py | 92 +++++++++++++++++++++++++++++++++++++++++++++++++\n 2 files changed, 100 insertions(+), 4 deletions(-)\n\ndiff --git a/src/agents/run.py b/src/agents/run.py\nindex 1b8f61de1..7ac81be07 100644\n--- a/src/agents/run.py\n+++ b/src/agents/run.py\n@@ -690,9 +690,11 @@ class AgentRunner:\n                     run_state._nested_history_owned_session_item_refs,\n                 )\n                 run_state._original_input = copy_input_items(original_input)\n-                generated_items = run_state._generated_items\n+                # Copy every list adopted from the state: the run appends to these, and\n+                # the caller still owns the state as a resumable snapshot.\n+                generated_items = list(run_state._generated_items)\n                 session_items = list(run_state._session_items)\n-                model_r"
+      },
+      "live_bug": {
+        "file": "src/agents/run_internal/run_loop.py",
+        "lines": "2274-2288",
+        "tok_offset": 1054980,
+        "code_excerpt": "                elif isinstance(turn_result.next_step, NextStepInterruption):\n                    processed_response_for_state = turn_result.processed_response\n                    if processed_response_for_state is None and run_state is not None:\n                        processed_response_for_state = run_state._last_processed_response\n                    if run_state is not None:\n                        run_state._model_responses = streamed_result.raw_responses\n                        run_state._last_processed_response = processed_response_for_state\n                        run_state._generated_items = streamed_result._model_input_items\n                        run_state._mark_generated_items_merged_with_last_processed()\n                        run_state._session_items = list(streamed_result.new_items)\n                        run_state._current_step = turn_result.next_step\n                        run_state._current_turn = current_turn\n                        run_state._current_turn_persisted_item_count = (\n                            streamed_result._current_turn_persisted_item_count\n                        )"
+      },
+      "repro_script_path": "data/repros/repro_openai__openai-agents-python.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-4 REPRODUCED] Runner.run_streamed aliased RunState lists directly (entry raw_responses aliased=True, interruption _model_responses aliased=True, _generated_items aliased=True); clearing streamed.raw_responses wiped state._model_responses (2 -> 0).",
+      "fix_patch": "--- a/src/agents/run.py\n+++ b/src/agents/run.py\n@@ -2886,7 +2886,7 @@\n                 # owns the state as a resumable snapshot.\n                 new_items=list(run_state._session_items) if run_state is not None else [],\n                 current_agent=schema_agent,\n-                raw_responses=run_state._model_responses if run_state is not None else [],\n+                raw_responses=list(run_state._model_responses) if run_state is not None else [],\n                 final_output=None,\n                 is_complete=False,\n                 current_turn=run_state._current_turn if run_state is not None else 0,\n--- a/src/agents/run_internal/run_loop.py\n+++ b/src/agents/run_internal/run_loop.py\n@@ -2276,9 +2276,9 @@\n                     if processed_response_for_state is None and run_state is not None:\n                         processed_response_for_state = run_state._last_processed_response\n                     if run_state is not None:\n-                        run_state._model_responses = streamed_result.raw_responses\n+                        run_state._model_responses = list(streamed_result.raw_responses)\n                         run_state._last_processed_response = processed_response_for_state\n-                        run_state._generated_items = streamed_result._model_input_items\n+                        run_state._generated_items = list(streamed_result._model_input_items)\n                         run_state._mark_generated_items_merged_with_last_processed()\n                         run_state._session_items = list(streamed_result.new_items)\n                         run_state._current_step = turn_result.next_step\n"
+    },
+    {
+      "id": "BUG-5",
+      "title": "_ensure_blank_line_before_google_sections() ignores non-Args headers, leaking raw Returns:/Raises: blocks into tool descriptions",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit df20e83df38e restricted `_GOOGLE_SECTION_HEADER_RE` to `args|arguments|params|parameters` under the explicitly documented false assumption that leaving other Google sections unnormalized was harmless because `generate_func_documentation` only consumes parameter sections. In reality, when `Returns:` or `Raises:` follows a summary without a blank line (e.g. zero-arg `@function_tool`s), griffe fails to split the section and merges the raw `Returns:`/`Raises:` block into `DocstringSectionKind.text`.",
+      "token_distance_bridged": 1690828,
+      "origin_commit": {
+        "sha": "df20e83df38e686a4b751182c418f1bf4f60c4fa",
+        "date": "2026-07-14",
+        "subject": "fix: parse Google docstrings missing the blank line before a section (#3832)",
+        "tok_offset": 2227013,
+        "excerpt": "---\n src/agents/function_schema.py | 55 ++++++++++++++++++++++++++++++-\n tests/test_function_schema.py | 77 +++++++++++++++++++++++++++++++++++++++++--\n 2 files changed, 129 insertions(+), 3 deletions(-)\n\ndiff --git a/src/agents/function_schema.py b/src/agents/function_schema.py\nindex 8fe52df32..b11b20f17 100644\n--- a/src/agents/function_schema.py\n+++ b/src/agents/function_schema.py\n@@ -145,6 +145,54 @@ def _suppress_griffe_logging():\n         logger.setLevel(previous_level)\n \n \n+# Aliases of the Google-style parameter section header (\"Args:\") — the only section kind\n+# that generate_func_documentation below consumes for parameter descriptions. A header only\n+# counts when the whole line is exactly ``Header:`` (griffe anchors these at column 0), so\n+# inline mentions such as \"see Args: below\" never match.\n+_GOOGLE_SECTION_HEADER_RE = re.compile(\n+    r\"^(args|arguments|params|parameters)"
+      },
+      "live_bug": {
+        "file": "src/agents/function_schema.py",
+        "lines": "196-241",
+        "tok_offset": 536185,
+        "code_excerpt": "_GOOGLE_SECTION_HEADER_RE = re.compile(\n    r\"^(args|arguments|params|parameters):\\s*$\",\n    re.IGNORECASE,\n)\n\n\ndef _ensure_blank_line_before_google_sections(doc: str) -> str:\n    \"\"\"Insert a blank line before a Google-style parameter section header (``Args:`` or an\n    alias) that directly follows a non-blank line, such as a summary line or the indented body\n    of a preceding section.\n\n    griffe's Google parser silently skips a section header when there is no blank line above\n    it and the following line is indented (it logs \"Missing blank line above section\"). That\n    drops every parameter description and leaks the raw ``Args:`` block into the description.\n    griffe applies that gate no matter how the line above is indented, so a header that follows\n    another section's indented body (for example ``Note:`` or ``Example:``) needs the same\n    normalization as one that follows the summary. numpy/sphinx parsing already tolerates the\n    missing blank line, so this normalizes the Google case to match. Only the parameter section\n    is normalized because generate_func_documentation only consumes parameter sections (plus\n    the first text block); other griffe sections are intentionally left alone. The string is\n    returned unchanged when no insertion is needed, which keeps well-formed docstrings\n    byte-identical.\n    \"\"\"\n    lines = doc.splitlines()\n    output: list[str] = []\n    inserted = False\n    for index, line in enumerate(lines):\n        if (\n            index > 0\n            and _GOOGLE_SECTION_HEADER_RE.match(line)\n            # Preceding line is non-blank, so griffe would skip the header. Its indentation does\n            # not matter, because the header itself is anchored at column 0 by the regex above.\n            and output\n            and output[-1].strip()\n            # Following line is an indented block, matching griffe's \"indented line below\" gate.\n            and index + 1 < len(lines)\n            and lines[index + 1].startswith((\" \", \"\\t\"))\n        ):\n            output.append(\"\")\n            inserted = True\n        output.append(line)\n\n    if not inserted:\n        # Preserve the original object (splitlines/join would drop a trailing newline).\n        return doc\n    return \"\\n\".join(output)"
+      },
+      "repro_script_path": "data/repros/repro_openai__openai-agents-python.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-5 REPRODUCED] @function_tool leaked unseparated Google Returns:/Raises: sections verbatim into LLM tool description -> 'Fetch current cluster health status.\\nReturns:\\n    str: Internal JSON payload with node diagnostics.\\nRaises:\\n    RuntimeError: When health probe socket is unavailable.'",
+      "fix_patch": "--- a/src/agents/function_schema.py\n+++ b/src/agents/function_schema.py\n@@ -194,7 +194,9 @@\n # counts when the whole line is exactly ``Header:`` (griffe anchors these at column 0), so\n # inline mentions such as \"see Args: below\" never match.\n _GOOGLE_SECTION_HEADER_RE = re.compile(\n-    r\"^(args|arguments|params|parameters):\\s*$\",\n+    r\"^(args|arguments|params|parameters|returns?|yields?|raises?|examples?|\"\n+    r\"notes?|warnings?|cautions?|importants?|tips?|attentions?|admonitions?|\"\n+    r\"attributes?|other\\s+parameters|receives|warns|see\\s+also|references?):\\s*$\",\n     re.IGNORECASE,\n )\n \n"
+    }
+  ]
+}

@@ -1,0 +1,148 @@
+{
+  "slug": "prefect__fastmcp",
+  "repo": "PrefectHQ/fastmcp",
+  "repo_url": "https://github.com/PrefectHQ/fastmcp",
+  "head_sha": "bf2308919e54dd01584e7a011d54431bd323dea7",
+  "pack_stats": {
+    "prompt_tokens": 1362251,
+    "head_files": 290,
+    "commits_packed": 1362,
+    "chars": 5449006
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1528882,
+    "cached_tokens": 0,
+    "uncached_tokens": 1528882,
+    "completion_tokens": 6059,
+    "reasoning_tokens": 6050,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 135230.4,
+    "total_ms": 135231.5,
+    "subq_cost_usd": 0.155918,
+    "dense_cost_usd": 3.057764
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1528361,
+    "cached_tokens": 1528192,
+    "uncached_tokens": 169,
+    "completion_tokens": 1079,
+    "reasoning_tokens": 897,
+    "cache_hit_pct": 99.99,
+    "ttft_ms": 26403.6,
+    "total_ms": 27536.8,
+    "subq_cost_usd": 0.015838,
+    "dense_cost_usd": 3.056722
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.5367,
+    "state_corruption_risk": 0.5288,
+    "auth_or_validation_bypass_risk": 0.6825,
+    "race_or_lifecycle_risk": 0.7207,
+    "provider_mount_transform_drift_risk": 0.4662,
+    "client_session_transport_lifecycle_risk": 0.512,
+    "oauth_auth_token_validation_risk": 0.509,
+    "workspace_split_tasks_events_drift_risk": 0.4473
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "Non-identifier URI template parameters ($top, $id, 1id) break match_uri_template query keys and crash FunctionResourceTemplate.from_function",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 63f5718b3 introduced template_param_key() to sanitize RFC 6570 / OpenAPI non-identifier variables ($top, 1id, user.id) across build_regex() and expand_uri_template(), but left match_uri_template()'s query loop and FunctionResourceTemplate.from_function() 500+ lines lower using legacy hyphen-only regexes (`[\\w-]+` and `.replace('-', '_')`), bridged across 442k tokens.",
+      "token_distance_bridged": 443007,
+      "origin_commit": {
+        "sha": "63f5718b379ff06a1736a0e457874f3fbeca83c0",
+        "date": "2026-11-10",
+        "subject": "fix(openapi): make resource templates for non-identifier path parameters readable (#6187)",
+        "tok_offset": 1203186,
+        "excerpt": "Subject: fix(openapi): make resource templates for non-identifier path parameters readable (#6187)\nAuthor: ayush\n---\n fastmcp_slim/fastmcp/resources/template.py         |  67 ++++++++----\n .../fastmcp/server/providers/openapi/components.py |   6 +-\n tests/resources/test_resource_template.py          | 113 ++++++++++++++++++---\n .../providers/openapi/test_openapi_features.py     |  68 +++++++++++++\n 4 files changed, 217 insertions(+), 37 deletions(-)\n\ndiff --git a/fastmcp_slim/fastmcp/resources/template.py b/fastmcp_slim/fastmcp/resources/template.py\nindex 1b7dfa9c7..f836996b8 100644\n--- a/fastmcp_slim/fastmcp/resources/template.py\n+++ b/fastmcp_slim/fastmcp/resources/template.py\n@@ -165,6 +1"
+      },
+      "live_bug": {
+        "file": "fastmcp_slim/fastmcp/resources/template.py",
+        "lines": "438-458",
+        "tok_offset": 760179,
+        "code_excerpt": "        for name in query_param_names:\n            if name in parsed_query:\n                # Normalize hyphens to underscores to match Python param names.\n                # Don't overwrite path params that were already extracted.\n                key = name.replace(\"-\", \"_\")\n                if key not in params:\n                    # An exploded `{?name*}` param keeps every repetition, a\n                    # list `{?name}` param splits its first value on commas, and\n                    # a plain `{?name}` param is a scalar, so take the first.\n                    if name in exploded:\n                        params[key] = parsed_query[name]\n                    elif name in list_params:\n                        raw = raw_query.get(name, \"\")\n                        params[key] = (\n                            [unquote_plus(item) for item in raw.split(\",\")]\n                            if raw\n                            else []\n                        )\n                    else:\n                        params[key] = parsed_query[name][0]\n"
+      },
+      "repro_script_path": "data/repros/repro_prefect__fastmcp.py",
+      "repro_verified": true,
+      "repro_stdout": "Loaded fastmcp from: /Volumes/ExternalSSD/Projects/_savant_targets/prefect__fastmcp/fastmcp_slim/fastmcp\n=== BUG-1: URI template non-identifier parameter drift (resources/template.py) ===\n[BUG-1a REPRODUCED] expand_uri_template('items://list{?$top}', {'_top': '5'}) -> 'items://list?%24top=5', but match_uri_template returned {'$top': '5'} (missing normalized key '_top').\n[BUG-1b REPRODUCED] FunctionResourceTemplate.from_function(..., 'items://{$id}') raised ValueError: URI template must contain at least one parameter\n[BUG-1c REPRODUCED] FunctionResourceTemplate.from_function(..., 'items://{1id}') raised ValueError: Required function arguments {'_1id'} must be a subset of the URI path parameters {'1id'}",
+      "fix_patch": "--- a/fastmcp_slim/fastmcp/resources/template.py\n+++ b/fastmcp_slim/fastmcp/resources/template.py\n@@ -437,9 +437,9 @@\n \n         for name in query_param_names:\n             if name in parsed_query:\n-                # Normalize hyphens to underscores to match Python param names.\n+                # Normalize parameter names via template_param_key to match Python identifiers.\n                 # Don't overwrite path params that were already extracted.\n-                key = name.replace(\"-\", \"_\")\n+                key = template_param_key(name)\n                 if key not in params:\n                     # An exploded `{?name*}` param keeps every repetition, a\n                     # list `{?name}` param splits its first value on commas, and\n@@ -940,7 +940,7 @@\n         # Extract path and query parameters from URI template.\n         # Allow hyphens in names and normalize to underscores so they\n         # match Python function parameter names.\n-        raw_path_params = set(re.findall(r\"{([\\w-]+)(?:\\*)?}\", uri_template))\n+        raw_path_params = set(re.findall(r\"\\{([^?&+#./;,}*]+)(?:\\*)?\\}\", uri_template))\n         raw_query_params = extract_query_params(uri_template)\n \n         # Refuse RFC 6570 level-3 operators other than the query forms\n@@ -971,7 +971,7 @@\n         all_raw = raw_path_params | raw_query_params\n         seen: dict[str, str] = {}\n         for raw_name in sorted(all_raw):\n-            normalized = raw_name.replace(\"-\", \"_\")\n+            normalized = template_param_key(raw_name)\n             if normalized in seen:\n                 raise ValueError(\n                     f\"URI template parameters '{seen[normalized]}' and \"\n@@ -980,8 +980,8 @@\n                 )\n             seen[normalized] = raw_name\n \n-        path_params = {p.replace(\"-\", \"_\") for p in raw_path_params}\n-        query_params = {p.replace(\"-\", \"_\") for p in raw_query_params}\n+        path_params = {template_param_key(p) for p in raw_path_params}\n+        query_params = {template_param_key(p) for p in raw_query_params}\n         all_uri_params = path_params | query_params\n \n         if not all_uri_params:\n@@ -1045,7 +1045,7 @@\n             # A list-typed query parameter reads `{?tags*}` as repeated keys and\n             # `{?tags}` as one comma-joined value (RFC 6570 section 3.2.8).\n             exploded = {\n-                p.replace(\"-\", \"_\") for p in extract_exploded_query_params(uri_template)\n+                template_param_key(p) for p in extract_exploded_query_params(uri_template)\n             }\n             for param_name in sorted(exploded):\n                 if param_name not in user_sig.parameters:\n@@ -1070,7 +1070,7 @@\n                         next(\n                             name\n                             for name in extract_query_params(uri_template)\n-                            if name.replace(\"-\", \"_\") == param_name\n+                            if template_param_key(name) == param_name\n                         )\n                     )\n \n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "CLI coerce_value crashes with AttributeError on boolean union branches and skips JSON decoding when type-lists coexist with anyOf/oneOf",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 8d15b872a excluded schemas combining a `type` list with `anyOf`/`oneOf` from the union JSON-decoding branch while testing only `v=hello` on `oneOf: [False, ...]`; chunked retrieval misses that `_unwrap_nullable` and `_schema_allows_null` above still call `.get('type')` on boolean subschemas (`False`) and downstream scalar dispatch ignores `list`-typed `schema_type`.",
+      "token_distance_bridged": 469301,
+      "origin_commit": {
+        "sha": "8d15b872add93fae53df97e6407d602b34a32e55",
+        "date": "2026-12-15",
+        "subject": "Coerce type-list CLI values like the equivalent anyOf (#7387)",
+        "tok_offset": 986330,
+        "excerpt": "Subject: Coerce type-list CLI values like the equivalent anyOf (#7387)\nAuthor: Sanjey Selvendra\n---\n fastmcp_slim/fastmcp/cli/client.py | 13 +++++++++----\n tests/cli/test_client_commands.py  | 36 ++++++++++++++++++++++++++++++++++++\n 2 files changed, 45 insertions(+), 4 deletions(-)\n\ndiff --git a/fastmcp_slim/fastmcp/cli/client.py b/fastmcp_slim/fastmcp/cli/client.py\nindex a5656f61c..7f585dc4e 100644\n--- a/fastmcp_slim/fastmcp/cli/client.py\n+++ b/fastmcp_slim/fastmcp/cli/client.py\n@@ -526,10 +526,15 @@ def coerce_value(\n     unwrapped = _unwrap_nullable(schema)\n \n     # Unions with several non-null branches (``int | list[int]``, a\n-    # discriminated ``Cat | Dog``) have no top-level type. W"
+      },
+      "live_bug": {
+        "file": "fastmcp_slim/fastmcp/cli/client.py",
+        "lines": "404-457",
+        "tok_offset": 517029,
+        "code_excerpt": "def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any]:\n    \"\"\"Reduce an optional schema (``X | None``) to the schema for ``X``.\"\"\"\n\n    if \"anyOf\" in schema:\n        non_null = [s for s in schema[\"anyOf\"] if s.get(\"type\") != \"null\"]\n        if len(non_null) == 1:\n            return non_null[0]\n\n    schema_type = schema.get(\"type\")\n    if isinstance(schema_type, list):\n        non_null_types = [t for t in schema_type if t != \"null\"]\n        if len(non_null_types) == 1:\n            return {**schema, \"type\": non_null_types[0]}\n\n    return schema\n\n\ndef _union_branches(schema: dict[str, Any]) -> list[dict[str, Any]] | None:\n    \"\"\"Return the ``anyOf``/``oneOf`` branches of a union schema, if any.\"\"\"\n\n    branches = schema.get(\"anyOf\", schema.get(\"oneOf\"))\n    return branches if isinstance(branches, list) else None\n\n\ndef _schema_allows_null(schema: dict[str, Any]) -> bool:\n    \"\"\"Return True if the schema permits a null/None value.\"\"\"\n\n    branches = _union_branches(schema)\n    if branches is not None:\n        return any(_schema_allows_null(s) for s in branches)\n\n    schema_type = schema.get(\"type\")\n    if isinstance(schema_type, list):\n        return \"null\" in schema_type\n    return schema_type == \"null\"\n\n\ndef _schema_may_be_string(schema: dict[str, Any]) -> bool:\n    \"\"\"Return True if a non-null value matching ``schema`` could be a string.\n\n    Branches without a ``type`` (a ``$ref``, an enum, an unconstrained schema)\n    are treated as possibly strings so the raw CLI input is preserved.\n    \"\"\"\n\n    branches = _union_branches(schema)\n    if branches is not None:\n        return any(_schema_may_be_string(s) for s in branches)\n\n    schema_type = schema.get(\"type\")\n    if schema_type is None:\n        return True\n    if isinstance(schema_type, list):\n        return \"string\" in schema_type\n    return schema_type == \"string\""
+      },
+      "repro_script_path": "data/repros/repro_prefect__fastmcp.py",
+      "repro_verified": true,
+      "repro_stdout": "=== BUG-2: CLI coerce_value boolean-branch crash & type-list union bypass (cli/client.py) ===\n[BUG-2a REPRODUCED] coerce_value('hello', {'type': ['string', 'array'], 'anyOf': [False, {'type': 'string'}]}) crashed with AttributeError: 'bool' object has no attribute 'get'\n[BUG-2b REPRODUCED] coerce_value('null', {'type': ['string', 'array'], 'oneOf': [False, {'type': 'string'}]}) crashed with AttributeError: 'bool' object has no attribute 'get'\n[BUG-2c REPRODUCED] coerce_value('[1, 2]', plain_type_list) -> [1, 2] (list), but adding oneOf constraints returned unparsed str '[1, 2]'.",
+      "fix_patch": "--- a/fastmcp_slim/fastmcp/cli/client.py\n+++ b/fastmcp_slim/fastmcp/cli/client.py\n@@ -404,10 +404,16 @@\n def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any]:\n     \"\"\"Reduce an optional schema (``X | None``) to the schema for ``X``.\"\"\"\n \n-    if \"anyOf\" in schema:\n-        non_null = [s for s in schema[\"anyOf\"] if s.get(\"type\") != \"null\"]\n-        if len(non_null) == 1:\n-            return non_null[0]\n+    for key in (\"anyOf\", \"oneOf\"):\n+        if key in schema and isinstance(schema[key], list):\n+            non_null = [\n+                s\n+                for s in schema[key]\n+                if s is not False\n+                and not (isinstance(s, dict) and s.get(\"type\") == \"null\")\n+            ]\n+            if len(non_null) == 1 and isinstance(non_null[0], dict) and \"type\" not in schema:\n+                return non_null[0]\n \n     schema_type = schema.get(\"type\")\n     if isinstance(schema_type, list):\n@@ -425,8 +431,10 @@\n     return branches if isinstance(branches, list) else None\n \n \n-def _schema_allows_null(schema: dict[str, Any]) -> bool:\n+def _schema_allows_null(schema: dict[str, Any] | bool) -> bool:\n     \"\"\"Return True if the schema permits a null/None value.\"\"\"\n+    if isinstance(schema, bool):\n+        return schema\n \n     branches = _union_branches(schema)\n     if branches is not None:\n@@ -438,23 +446,30 @@\n     return schema_type == \"null\"\n \n \n-def _schema_may_be_string(schema: dict[str, Any]) -> bool:\n+def _schema_may_be_string(schema: dict[str, Any] | bool) -> bool:\n     \"\"\"Return True if a non-null value matching ``schema`` could be a string.\n \n     Branches without a ``type`` (a ``$ref``, an enum, an unconstrained schema)\n     are treated as possibly strings so the raw CLI input is preserved.\n     \"\"\"\n+    if isinstance(schema, bool):\n+        return schema\n+\n+    schema_type = schema.get(\"type\")\n+    if schema_type is not None:\n+        type_allows_str = (\n+            \"string\" in schema_type\n+            if isinstance(schema_type, list)\n+            else schema_type == \"string\"\n+        )\n+        if not type_allows_str:\n+            return False\n \n     branches = _union_branches(schema)\n     if branches is not None:\n         return any(_schema_may_be_string(s) for s in branches)\n \n-    schema_type = schema.get(\"type\")\n-    if schema_type is None:\n-        return True\n-    if isinstance(schema_type, list):\n-        return \"string\" in schema_type\n-    return schema_type == \"string\"\n+    return True\n \n \n def _resolve_local_refs(\n@@ -532,8 +547,8 @@\n     # objects as JSON; anything else is passed through for the server to\n     # validate.\n     branches = _union_branches(unwrapped)\n-    if (branches is not None and \"type\" not in unwrapped) or (\n-        branches is None and isinstance(unwrapped.get(\"type\"), list)\n+    if (branches is not None and \"type\" not in unwrapped) or isinstance(\n+        unwrapped.get(\"type\"), list\n     ):\n         if not _schema_may_be_string(unwrapped) and raw[:1] in (\"[\", \"{\"):\n             try:\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "RedisEventLog._rows unwraps 1-entry RESP3 list-pair XREAD replies into scalar fields, crashing read() with ValueError",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 7a5143e00 added `if entries and isinstance(entries[0], list): entries = entries[0]` in `_rows()` assuming individual `(stream_id, fields)` entries in RESP3 dict replies are always Python tuples; when RESP3 / hiredis returns 2-element list pairs `[stream_id, fields_dict]`, `_rows()` strips the entry wrapper and crashes `RedisEventLog.read()` stream unpacking 589k tokens away.",
+      "token_distance_bridged": 589006,
+      "origin_commit": {
+        "sha": "7a5143e001e640fd0123997e6622710593fc15f8",
+        "date": "2026-12-14",
+        "subject": "Read XREAD replies in every redis-py shape in RedisEventLog (#7308)",
+        "tok_offset": 1002665,
+        "excerpt": "Subject: Read XREAD replies in every redis-py shape in RedisEventLog (#7308)\nAuthor: nate nowack\n---\n fastmcp_events/fastmcp_events/redis_log.py | 23 +++++++++++++++++++++--\n tests/events/test_redis_log.py             | 22 +++++++++++++++++++++-\n 2 files changed, 42 insertions(+), 3 deletions(-)\n\ndiff --git a/fastmcp_events/fastmcp_events/redis_log.py b/fastmcp_events/fastmcp_events/redis_log.py\nindex 474d8f0ba..6668ef027 100644\n--- a/fastmcp_events/fastmcp_events/redis_log.py\n+++ b/fastmcp_events/fastmcp_events/redis_log.py\n@@ -30,6 +30,24 @@ def _text(value: bytes | str) -> str:\n     return value.decode() if isinstance(value, bytes) else value\n \n \n+def _rows(response: Any) -> list[tuple[An"
+      },
+      "live_bug": {
+        "file": "fastmcp_events/fastmcp_events/redis_log.py",
+        "lines": "33-49",
+        "tok_offset": 413659,
+        "code_excerpt": "def _rows(response: Any) -> list[tuple[Any, Any]]:\n    \"\"\"The entries of a one-stream XREAD reply, in any shape redis-py gives it.\n\n    Under RESP2 the reply is a list of (stream, entries) pairs. Under RESP3,\n    which a URL selects with `?protocol=3`, it is a map from the stream to its\n    entries, wrapped in a one-item list unless redis-py's legacy responses are\n    off.\n    \"\"\"\n    if not response:\n        return []\n    if isinstance(response, dict):\n        entries = next(iter(response.values()))\n        if entries and isinstance(entries[0], list):\n            entries = entries[0]\n        return list(entries)\n    return list(response[0][1])\n"
+      },
+      "repro_script_path": "data/repros/repro_prefect__fastmcp.py",
+      "repro_verified": true,
+      "repro_stdout": "=== BUG-3: RedisEventLog._rows RESP3 list-pair unpacking crash (fastmcp_events/redis_log.py) ===\n[BUG-3 REPRODUCED] _rows(resp3_list_pair_reply) unwrapped single entry into [b'1700000000001-0', {b'event': b'{\"data\": {\"order_id\": 99}}'}], crashing stream read unpacking with ValueError: too many values to unpack (expected 2)",
+      "fix_patch": "--- a/fastmcp_events/fastmcp_events/redis_log.py\n+++ b/fastmcp_events/fastmcp_events/redis_log.py\n@@ -42,7 +42,11 @@\n         return []\n     if isinstance(response, dict):\n         entries = next(iter(response.values()))\n-        if entries and isinstance(entries[0], list):\n+        if (\n+            entries\n+            and isinstance(entries[0], list)\n+            and not (len(entries[0]) == 2 and isinstance(entries[0][1], dict))\n+        ):\n             entries = entries[0]\n         return list(entries)\n     return list(response[0][1])\n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "RedisEventLog.wait passes unvalidated foreign/InMemory cursors directly to Redis XREAD, crashing long-poll subscriptions on failover",
+      "severity": "high",
+      "category": "race_or_lifecycle",
+      "why_rag_missed_it": "When commit 4031d9993 introduced `RedisEventLog` alongside `InMemoryEventLog`, `RedisEventLog.read()` guarded cross-log cursors via `_STREAM_ID.match(cursor)` -> `0-0`, whereas `RedisEventLog.wait()` 75 lines below omitted `_STREAM_ID` validation and passed hex `InMemoryEventLog` cursors raw to `redis.xread()`, causing `ResponseError: Invalid stream ID` across a 695k-token history span.",
+      "token_distance_bridged": 695763,
+      "origin_commit": {
+        "sha": "4031d999379005348d82d2f6743cf8eb6a69f786",
+        "date": "2026-12-02",
+        "subject": "Run outside-stream listeners as event sources (#7014)",
+        "tok_offset": 1111743,
+        "excerpt": "Subject: Run outside-stream listeners as event sources (#7014)\nAuthor: nate nowack\n---\n docs/servers/events.mdx                            | 348 +++++++++++++------\n fastmcp_events/README.md                           |   6 +-\n fastmcp_events/fastmcp_events/__init__.py          |   3 +\n fastmcp_events/fastmcp_events/extension.py         | 105 ++++--\n fastmcp_events/fastmcp_events/log.py               |  38 ++-\n .../fastmcp_events/{docket_log.py => redis_log.py} |  52 ++-\n fastmcp_events/fastmcp_events/registration.py      |   6 +-\n fastmcp_events/fastmcp_events/source.py            | 148 ++++++++\n fastmcp_events/pyproject.toml                      |   6 +-\n pyproject.toml"
+      },
+      "live_bug": {
+        "file": "fastmcp_events/fastmcp_events/redis_log.py",
+        "lines": "227-234",
+        "tok_offset": 415980,
+        "code_excerpt": "    async def wait(self, name: str, cursor: str | None, timeout: float) -> bool:\n        milliseconds = max(int(timeout * 1000), 1)\n        async with self.docket.redis() as redis:\n            response = await redis.xread(\n                {self._key(name): cursor or \"$\"}, count=1, block=milliseconds\n            )\n        return bool(response)\n"
+      },
+      "repro_script_path": "data/repros/repro_prefect__fastmcp.py",
+      "repro_verified": true,
+      "repro_stdout": "=== BUG-4: RedisEventLog.wait unvalidated foreign/InMemory cursor crash (fastmcp_events/redis_log.py) ===\n[BUG-4 REPRODUCED] RedisEventLog.read(cursor='deadbeefcafe-1') succeeded (truncated=True, entries=1), but RedisEventLog.wait(cursor='deadbeefcafe-1') crashed with ResponseError: Invalid stream ID specified as stream command argument",
+      "fix_patch": "--- a/fastmcp_events/fastmcp_events/redis_log.py\n+++ b/fastmcp_events/fastmcp_events/redis_log.py\n@@ -225,12 +225,16 @@\n         return True\n \n     async def wait(self, name: str, cursor: str | None, timeout: float) -> bool:\n+        if cursor is not None and not _STREAM_ID.match(cursor):\n+            start = _START\n+        else:\n+            start = cursor or \"$\"\n         milliseconds = max(int(timeout * 1000), 1)\n         async with self.docket.redis() as redis:\n             response = await redis.xread(\n-                {self._key(name): cursor or \"$\"}, count=1, block=milliseconds\n+                {self._key(name): start}, count=1, block=milliseconds\n             )\n-        return bool(response)\n+        return bool(_rows(response))\n \n \n def _event(fields: dict[Any, Any]) -> Event:\n"
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "slug": "textualize__rich",
+  "repo": "Textualize/rich",
+  "repo_url": "https://github.com/Textualize/rich",
+  "head_sha": "7d1483398facc2a90e7dd247cf5a355980fb2d97",
+  "prompt_cache_key": "git-autopsy-v1-Textualize__rich-7d1483398fac-5a09b46f323cc3dc0bae2fdc",
+  "pack_stats": {
+    "prompt_tokens": 1149969,
+    "head_files": 199,
+    "commits_packed": 887,
+    "chars": 4599879
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1603938,
+    "cached_tokens": 0,
+    "uncached_tokens": 1603938,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 260021.4,
+    "total_ms": 260022.4,
+    "subq_cost_usd": 0.168586,
+    "dense_cost_usd": 3.207876
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1603493,
+    "cached_tokens": 1603328,
+    "uncached_tokens": 165,
+    "completion_tokens": 15070,
+    "reasoning_tokens": 14245,
+    "cache_hit_pct": 99.99,
+    "ttft_ms": 208479.5,
+    "total_ms": 216653.8,
+    "subq_cost_usd": 0.023585,
+    "dense_cost_usd": 3.206986
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.5678,
+    "state_corruption_risk": 0.3696,
+    "auth_or_validation_bypass_risk": 0.1442,
+    "race_or_lifecycle_risk": 0.5553,
+    "subsystem_text_markup_ansi": 0.6917,
+    "subsystem_console_live_progress": 0.6422,
+    "subsystem_segment_cells_table": 0.7908,
+    "subsystem_syntax_pretty_traceback": 0.6812
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "AnsiDecoder.decode and Text.from_ansi erase 100% of CRLF-terminated lines and drop pre-CR SGR state",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 69cee6e1be30 replaced `terminal_text.splitlines()` (which strips both `\\r\\n` and `\\n`) with `re.split(r'(?<=\\n)', terminal_text)` + `line.rstrip('\\n')` and only added LF-only unit tests. Chunked retrieval misses that `decode_line` still assumes line-ending `\\r` was already removed and runs `line = line.rsplit('\\r', 1)[-1]`, turning every trailing `\\r` from PTY/Windows CRLF output into `''` while also discarding SGR escape codes emitted before intra-line carriage returns.",
+      "token_distance_bridged": 361113,
+      "origin_commit": {
+        "sha": "69cee6e1be30071c3ee994608590004eddce1501",
+        "date": "2026-04-11",
+        "subject": "preserve newlines",
+        "tok_offset": 595075,
+        "excerpt": "-        for line in terminal_text.splitlines():\n-            yield self.decode_line(line)\n+\n+        for line in re.split(r\"(?<=\\n)\", terminal_text):\n+            yield self.decode_line(line.rstrip(\"\\n\"))"
+      },
+      "live_bug": {
+        "file": "rich/ansi.py",
+        "lines": "135-156",
+        "tok_offset": 233962,
+        "code_excerpt": "        for line in re.split(r\"(?<=\\n)\", terminal_text):\n            yield self.decode_line(line.rstrip(\"\\n\"))\n\n    def decode_line(self, line: str) -> Text:\n        \"\"\"Decode a line containing ansi codes.\n\n        Args:\n            line (str): A line of terminal output.\n\n        Returns:\n            Text: A Text instance marked up according to ansi codes.\n        \"\"\"\n        from_ansi = Color.from_ansi\n        from_rgb = Color.from_rgb\n        _Style = Style\n        text = Text()\n        append = text.append\n        line = line.rsplit(\"\\r\", 1)[-1]\n        for plain_text, sgr, osc in _ansi_tokenize(line):\n            if plain_text:\n                append(plain_text, self.style or None)\n            elif osc is not None:"
+      },
+      "repro_script_path": "data/repros/repro_textualize__rich.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-1 REPRODUCED] rich/ansi.py: Text.from_ansi('\\x1b[32mService online\\x1b[0m\\r\\nListening on :8080\\r\\n').plain == '\\n\\n' (expected 'Service online\\nListening on :8080\\n' — 100% of CRLF line text erased!); intra-line CR spans=[] (expected green Span(0, 16, 'color(2)')).",
+      "fix_patch": "diff --git a/rich/ansi.py b/rich/ansi.py\nindex 484702cc..bee69f72 100644\n--- a/rich/ansi.py\n+++ b/rich/ansi.py\n@@ -133,7 +133,11 @@ class AnsiDecoder:\n             Text: Marked up Text.\n         \"\"\"\n         for line in re.split(r\"(?<=\\n)\", terminal_text):\n-            yield self.decode_line(line.rstrip(\"\\n\"))\n+            if line.endswith(\"\\r\\n\"):\n+                line = line[:-2]\n+            elif line.endswith(\"\\n\"):\n+                line = line[:-1]\n+            yield self.decode_line(line)\n \n     def decode_line(self, line: str) -> Text:\n         \"\"\"Decode a line containing ansi codes.\n@@ -149,10 +153,14 @@ class AnsiDecoder:\n         _Style = Style\n         text = Text()\n         append = text.append\n-        line = line.rsplit(\"\\r\", 1)[-1]\n         for plain_text, sgr, osc in _ansi_tokenize(line):\n             if plain_text:\n-                append(plain_text, self.style or None)\n+                if \"\\r\" in plain_text:\n+                    plain_text = plain_text.rsplit(\"\\r\", 1)[-1]\n+                    text = Text()\n+                    append = text.append\n+                if plain_text:\n+                    append(plain_text, self.style or None)\n             elif osc is not None:\n                 if osc.startswith(\"8;\"):\n                     _params, semicolon, link = osc[2:].partition(\";\")\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "Table._get_padding_width unconditionally zeroes pad_left under collapse_padding, truncating Column 0 and asymmetric-padded cells",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 1c5e03eb3202 rewrote `Table._get_padding_width` to fix `pad_edge=False` in `Table.grid`, accidentally replacing `if column_index > 0: pad_left = max(0, pad_left - pad_right)` with `pad_left = 0; pad_right = abs(pad_left - pad_right)` while `_get_cells.get_padding` kept the original per-cell padding logic. Because `test_padding_width` only exercised symmetric `Table.grid(padding=(0, 1))`, RAG misses the invariant drift between `_get_padding_width` and `get_padding` that truncates fixed-width cells.",
+      "token_distance_bridged": 221158,
+      "origin_commit": {
+        "sha": "1c5e03eb32020011f5b13174e186c588d09d749c",
+        "date": "2026-01-23",
+        "subject": "fix for padding width",
+        "tok_offset": 626196,
+        "excerpt": "         if self.collapse_padding:\n-            if column_index > 0:\n-                pad_left = max(0, pad_left - pad_right)\n+            pad_left = 0\n+            pad_right = abs(pad_left - pad_right)"
+      },
+      "live_bug": {
+        "file": "rich/table.py",
+        "lines": "690-704",
+        "tok_offset": 405038,
+        "code_excerpt": "    def _get_padding_width(self, column_index: int) -> int:\n        \"\"\"Get extra width from padding.\"\"\"\n        _, pad_right, _, pad_left = self.padding\n\n        if self.collapse_padding:\n            pad_left = 0\n            pad_right = abs(pad_left - pad_right)\n\n        if not self.pad_edge:\n            if column_index == 0:\n                pad_left = 0\n            if column_index == len(self.columns) - 1:\n                pad_right = 0\n\n        return pad_left + pad_right"
+      },
+      "repro_script_path": "data/repros/repro_textualize__rich.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-2 REPRODUCED] rich/table.py: collapse_padding=True, pad_edge=True width=4 row rendered as '│ AB… │EFGH │' (_get_padding_width(0)==1 vs actual cell padding 2, truncating 'ABCD' -> 'AB…'); asymmetric Table.grid(padding=(0,0,0,2)) rendered as 'ABCD  E…\\n' (_get_padding_width(1)==0 vs actual cell padding 2, truncating 'EFGH' -> 'E…').",
+      "fix_patch": "diff --git a/rich/table.py b/rich/table.py\nindex 696bfcdd..4ad7b1c2 100644\n--- a/rich/table.py\n+++ b/rich/table.py\n@@ -691,9 +691,8 @@ class Table(JupyterMixin):\n         \"\"\"Get extra width from padding.\"\"\"\n         _, pad_right, _, pad_left = self.padding\n \n-        if self.collapse_padding:\n-            pad_left = 0\n-            pad_right = abs(pad_left - pad_right)\n+        if self.collapse_padding and column_index > 0:\n+            pad_left = max(0, pad_left - pad_right)\n \n         if not self.pad_edge:\n             if column_index == 0:\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "Console.export_svg generates clipPaths for range(y) instead of range(y + 1), emitting dangling clip-path IRIs on every final line",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "`Console.export_svg` assigns `clip-path=\"url(#{unique_id}-line-{y})\"` to `<text>` elements for every 0-based line `y`, but builds `<clipPath>` definitions with `range(y)`, omitting the final line's clipPath (and omitting all line clipPaths on 1-line exports). Historical SVG ID refactor commit 65bdea6aff5b and snapshot fixture `EXPECTED_SVG` in `tests/test_console.py` (881k tokens away) locked in the empty `<defs>` snapshot alongside `<text ... clip-path=\"url(#terminal-3526644552-line-0)\">`, hiding the broken IRI contract.",
+      "token_distance_bridged": 693019,
+      "origin_commit": {
+        "sha": "65bdea6aff5b6fa9ceffeb29048d036626016977",
+        "date": "2022-09-21",
+        "subject": "Add support for specifying (persistent) id for SVG exports",
+        "tok_offset": 971742,
+        "excerpt": "         line_offsets = [line_no * line_height + 1.5 for line_no in range(y)]\n         lines = \"\\n\".join(\n             f\"\"\"<clipPath id=\"{unique_id}-line-{line_no}\">"
+      },
+      "live_bug": {
+        "file": "rich/console.py",
+        "lines": "2477-2536",
+        "tok_offset": 278723,
+        "code_excerpt": "        y = 0\n        for y, line in enumerate(Segment.split_and_crop_lines(segments, length=width)):\n            x = 0\n            for text, style, _control in line:\n                style = style or Style()\n...\n                if text != \" \" * len(text):\n                    text_group.append(\n                        make_tag(\n                            \"text\",\n                            escape_text(text),\n                            _class=f\"{unique_id}-{class_name}\",\n                            x=x * char_width,\n                            y=y * line_height + char_height,\n                            textLength=char_width * len(text),\n                            clip_path=f\"url(#{unique_id}-line-{y})\",\n                        )\n                    )\n                x += cell_len(text)\n\n        line_offsets = [line_no * line_height + 1.5 for line_no in range(y)]\n        lines = \"\\n\".join(f\"\"\"<clipPath id=\"{unique_id}-line-{line_no}\">\n    {make_tag(\"rect\", x=0, y=offset, width=char_width * width, height=line_height + 0.25)}\n            </clipPath>\"\"\" for line_no, offset in enumerate(line_offsets))\n"
+      },
+      "repro_script_path": "data/repros/repro_textualize__rich.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-3 REPRODUCED] rich/console.py: export_svg() defined clipPaths=['autopsy-clip-terminal', 'autopsy-line-0'] but <text> elements referenced ['autopsy-clip-terminal', 'autopsy-line-0', 'autopsy-line-1'] -> dangling IRI=['autopsy-line-1'] (1-line export dangling IRI=['single-line-0']).",
+      "fix_patch": "diff --git a/rich/console.py b/rich/console.py\nindex c0d522b9..916395e2 100644\n--- a/rich/console.py\n+++ b/rich/console.py\n@@ -2474,7 +2474,7 @@ class Console:\n                     + title.encode(\"utf-8\", \"ignore\")\n                 )\n             )\n-        y = 0\n+        y = -1\n         for y, line in enumerate(Segment.split_and_crop_lines(segments, length=width)):\n             x = 0\n             for text, style, _control in line:\n@@ -2529,7 +2529,7 @@ class Console:\n                     )\n                 x += cell_len(text)\n \n-        line_offsets = [line_no * line_height + 1.5 for line_no in range(y)]\n+        line_offsets = [line_no * line_height + 1.5 for line_no in range(y + 1)]\n         lines = \"\\n\".join(f\"\"\"<clipPath id=\"{unique_id}-line-{line_no}\">\n     {make_tag(\"rect\", x=0, y=offset, width=char_width * width, height=line_height + 0.25)}\n             </clipPath>\"\"\" for line_no, offset in enumerate(line_offsets))\n@@ -2541,7 +2541,7 @@ class Console:\n         matrix = \"\".join(text_group)\n \n         terminal_width = ceil(width * char_width + padding_width)\n-        terminal_height = (y + 1) * line_height + padding_height\n+        terminal_height = max(1, y + 1) * line_height + padding_height\n         chrome = make_tag(\n             \"rect\",\n             fill=_theme.background_color.hex,\n"
+    }
+  ]
+}

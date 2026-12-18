@@ -1,0 +1,120 @@
+{
+  "slug": "pydantic__pydantic-ai",
+  "repo": "pydantic/pydantic-ai",
+  "repo_url": "https://github.com/pydantic/pydantic-ai",
+  "head_sha": "59533d1d541bfc18c847efb9f8a52989c85d5482",
+  "prompt_cache_key": "git-autopsy-v1-pydantic__pydantic-ai-59533d1d541b-5097cc3bc19f0d0f4cf8f9ae",
+  "pack_stats": {
+    "prompt_tokens": 1274805,
+    "head_files": 824,
+    "commits_packed": 700,
+    "chars": 5099223
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1553370,
+    "cached_tokens": 0,
+    "uncached_tokens": 1553370,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 259403.3,
+    "total_ms": 259404.1,
+    "subq_cost_usd": 0.163529,
+    "dense_cost_usd": 3.10674
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1553200,
+    "cached_tokens": 1553024,
+    "uncached_tokens": 176,
+    "completion_tokens": 826,
+    "reasoning_tokens": 815,
+    "cache_hit_pct": 99.99,
+    "ttft_ms": 20906.7,
+    "total_ms": 20961.9,
+    "subq_cost_usd": 0.015961,
+    "dense_cost_usd": 3.1064
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.5393,
+    "state_corruption_risk": 0.5607,
+    "auth_or_validation_bypass_risk": 0.7484,
+    "race_or_lifecycle_risk": 0.6877
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "keep_capability_loads silently resurrects post-compaction unloaded capabilities",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 4d6dc7ed46ac assumed capability loads in post_compaction_window are monotonic so re-running keep_loaded_state(history[:index], history) on every post-compaction request is idempotent, whereas commit 07057f142914 added CapabilityLoadDeltaPart(unloaded=...) popping unloaded capabilities from _loads(); chunked retrieval sees either the compaction helper or dynamic unloads, missing their collision.",
+      "token_distance_bridged": 418838,
+      "origin_commit": {
+        "sha": "4d6dc7ed46acac1b4951195b8d61ae41fb3355c2",
+        "date": "2026-12-11",
+        "subject": "Keep loaded capabilities and discovered tools after a provider compacts inside a model request (#17171)",
+        "tok_offset": 1153741,
+        "excerpt": "[COMMIT 4d6dc7ed46acac1b4951195b8d61ae41fb3355c2 | date=2026-12-11 | tok_offset=1153741]\nSubject: Keep loaded capabilities and discovered tools after a provider compacts inside a model request (#17171)\nAuthor: David SF\n---\n docs/capabilities/compaction.md                    |    4 +-\n docs/capabilities/on-demand.md                     |    2 +-\n docs/harness/compaction.md                         |    2 +-\n .../references/ON-DEMAND-CAPABILITIES.md           |    2 +-\n pydantic_ai_slim/pydantic_ai/_agent_graph.py       |   47 +-\n pydantic_ai_slim/pydantic_ai/_capability_loads.py  |   26 +-\n .../pydantic_ai_harness/compaction/README.md       |    3 +-\n ...ction_keeps_a_loaded_capability[anthropic].yaml |  953 ++++++++++++\n ...mpaction_keeps_a_loaded_capability[openai].yaml | 1640 ++++++++++++++++++++\n tests/models/test_native_compaction.py             |   70 +-\n tests/test_capability_compac"
+      },
+      "live_bug": {
+        "file": "pydantic_ai_slim/pydantic_ai/_capability_loads.py",
+        "lines": "156-188",
+        "tok_offset": 734903,
+        "code_excerpt": "    after = _loads(compacted)\n    lost = [\n        load\n        for capability_id, load in _loads(original).items()\n        if capability_id not in after and (deferred_ids is None or capability_id in deferred_ids)\n    ]\n    if not lost:\n        return compacted\n    index = _insert_index(compacted, kept_from)\n    return [*compacted[:index], _recorded_loads(lost), *compacted[index:]]\n"
+      },
+      "repro_script_path": "data/repros/repro_pydantic__pydantic-ai.py",
+      "repro_verified": true,
+      "repro_stdout": "[REPRODUCED BUG-1] turn4_tools=['load_capability', 'noop_step'], turn5_tools=['load_capability', 'noop_step', 'refund_invoice'] (expected 'refund_invoice' absent on turn 5 after step-3 unload without re-calling load_capability)\nSUMMARY: 3/3 live HEAD bugs deterministically reproduced.",
+      "fix_patch": "diff --git a/pydantic_ai_slim/pydantic_ai/_capability_loads.py b/pydantic_ai_slim/pydantic_ai/_capability_loads.py\nindex 52b6b72c6..b801d8da7 100644\n--- a/pydantic_ai_slim/pydantic_ai/_capability_loads.py\n+++ b/pydantic_ai_slim/pydantic_ai/_capability_loads.py\n@@ -153,6 +153,18 @@ def _recorded_loads(loads: Sequence[_Load]) -> ModelRequest:\n     return ModelRequest(parts=parts)\n \n \n+def _unloaded_since_compaction(messages: Sequence[ModelMessage]) -> set[str]:\n+    \"\"\"Capabilities explicitly unloaded in `post_compaction_window(messages)` and not re-loaded after.\"\"\"\n+    exchanges = LoadExchanges()\n+    unloaded: set[str] = set()\n+    for message in post_compaction_window(messages):\n+        for part in message.parts:\n+            if isinstance(part, CapabilityLoadDeltaPart):\n+                unloaded.update(part.unloaded)\n+            unloaded.difference_update(exchanges.loads(part))\n+    return unloaded\n+\n+\n def keep_capability_loads(\n     original: Sequence[ModelMessage],\n     compacted: list[ModelMessage],\n@@ -176,10 +188,13 @@ def keep_capability_loads(\n     lost, including on its own result, so calling it again on what it returned changes nothing.\n     \"\"\"\n     after = _loads(compacted)\n+    unloaded = _unloaded_since_compaction(compacted)\n     lost = [\n         load\n         for capability_id, load in _loads(original).items()\n-        if capability_id not in after and (deferred_ids is None or capability_id in deferred_ids)\n+        if capability_id not in after\n+        and capability_id not in unloaded\n+        and (deferred_ids is None or capability_id in deferred_ids)\n     ]\n     if not lost:\n         return compacted"
+    },
+    {
+      "id": "BUG-2",
+      "title": "_loads and _reveal_owner corrupt capability tool ownership across already-active deltas and unloads",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 07057f142914 added fresh-only load tracking and call-ID consumption in _deferred_capabilities._LoadReveals, but updated _capability_loads._loads in the same commit with only loads.pop(capability_id), leaving _reveal_owner reading raw previous.loaded[-1] and stale calls[tool_call_id] entries.",
+      "token_distance_bridged": 382706,
+      "origin_commit": {
+        "sha": "07057f1429143c5d6d055dbbf366c08f4e51a4fe",
+        "date": "2026-12-11",
+        "subject": "Add `DynamicCapability(per_run_step=True)` for on-demand capabilities that change during a run (#13342)",
+        "tok_offset": 1116049,
+        "excerpt": "[COMMIT 07057f1429143c5d6d055dbbf366c08f4e51a4fe | date=2026-12-11 | tok_offset=1116049]\nSubject: Add `DynamicCapability(per_run_step=True)` for on-demand capabilities that change during a run (#13342)\nAuthor: Douwe Maan\n---\n docs/capabilities/custom.md                        |    4 +-\n docs/capabilities/on-demand.md                     |   88 +-\n docs/durable_execution/temporal.md                 |    2 +-\n .../references/ON-DEMAND-CAPABILITIES.md           |   14 +-\n pydantic_ai_slim/pydantic_ai/_agent_graph.py       |   45 +-\n pydantic_ai_slim/pydantic_ai/_capability_loads.py  |    5 +-\n .../pydantic_ai/_deferred_capabilities.py          |   87 +-\n pydantic_ai_slim/pydantic_ai/_instructions.py      |    6 +\n pydantic_ai_slim/pydantic_ai/_run_context.py       |   16 +-\n pydantic_ai_slim/pydantic_ai/agent/__init__.py     |   28 +-\n .../capabilities/_deferred_capability_loader.py    |"
+      },
+      "live_bug": {
+        "file": "pydantic_ai_slim/pydantic_ai/_capability_loads.py",
+        "lines": "49-98",
+        "tok_offset": 733343,
+        "code_excerpt": "    exchanges = LoadExchanges()\n    loads: dict[str, _Load] = {}\n    calls: dict[str, str] = {}\n    \"\"\"The capability each completed `load_capability` call loaded, by its `tool_call_id`.\"\"\"\n    for part, previous in _parts_with_previous(post_compaction_window(messages)):\n        if isinstance(part, ToolAvailabilityDeltaPart) and (owner := _reveal_owner(part, previous, calls)):\n            loads[owner] = _Load(owner, part.tools_added)\n        for capability_id in exchanges.unloads(part):\n            loads.pop(capability_id)\n        for capability_id in exchanges.loads(part):\n            # Moved to the end, so a capability loaded again keeps its latest place in the load order.\n            loads.pop(capability_id, None)\n            loads[capability_id] = _Load(capability_id, None)\n            if isinstance(part, LoadCapabilityReturnPart):\n                calls[part.tool_call_id] = capability_id\n    return loads\n\n\ndef _parts_with_previous(\n    messages: Sequence[ModelMessage],\n) -> Iterator[tuple[ModelRequestPart | ModelResponsePart, ModelRequestPart | ModelResponsePart | None]]:\n    \"\"\"Each part of *messages* with the one before it in the same message, if any.\"\"\"\n    for message in messages:\n        previous: ModelRequestPart | ModelResponsePart | None = None\n        for part in message.parts:\n            yield part, previous\n            previous = part\n\n\ndef _reveal_owner(\n    reveal: ToolAvailabilityDeltaPart, previous: ModelRequestPart | ModelResponsePart | None, calls: dict[str, str]\n) -> str | None:\n    \"\"\"The capability whose load *reveal* belongs to, by `tool_call_id`: a load from code in *previous*, or a model's load.\"\"\"\n    if (\n        isinstance(previous, CapabilityLoadDeltaPart)\n        and previous.loaded\n        and reveal.tool_call_id == previous.tool_call_id\n    ):\n        return previous.loaded[-1]\n    return calls.get(reveal.tool_call_id) if reveal.tool_call_id is not None else None\n"
+      },
+      "repro_script_path": "data/repros/repro_pydantic__pydantic-ai.py",
+      "repro_verified": true,
+      "repro_stdout": "[REPRODUCED BUG-2] leaked_tools_after_all_unloaded=['tool_new'] (expected []), ghost_loaded_capabilities=['cap_a'] (expected [])\nSUMMARY: 3/3 live HEAD bugs deterministically reproduced.",
+      "fix_patch": "diff --git a/pydantic_ai_slim/pydantic_ai/_capability_loads.py b/pydantic_ai_slim/pydantic_ai/_capability_loads.py\nindex 52b6b72c6..5e037dae0 100644\n--- a/pydantic_ai_slim/pydantic_ai/_capability_loads.py\n+++ b/pydantic_ai_slim/pydantic_ai/_capability_loads.py\n@@ -59,42 +59,44 @@ def _loads(messages: Sequence[ModelMessage]) -> dict[str, _Load]:\n     loads: dict[str, _Load] = {}\n     calls: dict[str, str] = {}\n     \"\"\"The capability each completed `load_capability` call loaded, by its `tool_call_id`.\"\"\"\n-    for part, previous in _parts_with_previous(post_compaction_window(messages)):\n-        if isinstance(part, ToolAvailabilityDeltaPart) and (owner := _reveal_owner(part, previous, calls)):\n-            loads[owner] = _Load(owner, part.tools_added)\n-        for capability_id in exchanges.unloads(part):\n-            loads.pop(capability_id)\n-        for capability_id in exchanges.loads(part):\n-            # Moved to the end, so a capability loaded again keeps its latest place in the load order.\n-            loads.pop(capability_id, None)\n-            loads[capability_id] = _Load(capability_id, None)\n-            if isinstance(part, LoadCapabilityReturnPart):\n-                calls[part.tool_call_id] = capability_id\n+    for message in post_compaction_window(messages):\n+        code_loads: list[str] = []\n+        code_load_call_id: str | None = None\n+        for part in message.parts:\n+            if isinstance(part, ToolAvailabilityDeltaPart):\n+                for owner in _reveal_owners(part, code_loads, code_load_call_id, calls):\n+                    if owner in loads:\n+                        loads[owner] = _Load(owner, part.tools_added)\n+            for capability_id in exchanges.unloads(part):\n+                loads.pop(capability_id, None)\n+                for stale_call_id in [cid for cid, owner in calls.items() if owner == capability_id]:\n+                    del calls[stale_call_id]\n+            fresh = exchanges.loads(part)\n+            for capability_id in fresh:\n+                # Moved to the end, so a capability loaded again keeps its latest place in the load order.\n+                loads.pop(capability_id, None)\n+                loads[capability_id] = _Load(capability_id, None)\n+                if isinstance(part, LoadCapabilityReturnPart):\n+                    calls[part.tool_call_id] = capability_id\n+            if isinstance(part, CapabilityLoadDeltaPart):\n+                code_loads, code_load_call_id = fresh, part.tool_call_id\n+            else:\n+                code_loads, code_load_call_id = [], None\n     return loads\n \n \n-def _parts_with_previous(\n-    messages: Sequence[ModelMessage],\n-) -> Iterator[tuple[ModelRequestPart | ModelResponsePart, ModelRequestPart | ModelResponsePart | None]]:\n-    \"\"\"Each part of *messages* with the one before it in the same message, if any.\"\"\"\n-    for message in messages:\n-        previous: ModelRequestPart | ModelResponsePart | None = None\n-        for part in message.parts:\n-            yield part, previous\n-            previous = part\n-\n-\n-def _reveal_owner(\n-    reveal: ToolAvailabilityDeltaPart, previous: ModelRequestPart | ModelResponsePart | None, calls: dict[str, str]\n-) -> str | None:\n-    \"\"\"The capability whose load *reveal* belongs to, by `tool_call_id`: a load from code in *previous*, or a model's load.\"\"\"\n-    if (\n-        isinstance(previous, CapabilityLoadDeltaPart)\n-        and previous.loaded\n-        and reveal.tool_call_id == previous.tool_call_id\n-    ):\n-        return previous.loaded[-1]\n-    return calls.get(reveal.tool_call_id) if reveal.tool_call_id is not None else None\n+def _reveal_owners(\n+    reveal: ToolAvailabilityDeltaPart,\n+    code_loads: list[str],\n+    code_load_call_id: str | None,\n+    calls: dict[str, str],\n+) -> list[str]:\n+    \"\"\"The freshly loaded capabilities whose load *reveal* belongs to.\"\"\"\n+    if code_loads and reveal.tool_call_id == code_load_call_id:\n+        return code_loads\n+    if reveal.tool_call_id is not None and (owner := calls.pop(reveal.tool_call_id, None)) is not None:\n+        return [owner]\n+    return []\n \n \n def deferred_capability_ids(ctx: RunContext[AgentDepsT]) -> set[str] | None:"
+    },
+    {
+      "id": "BUG-3",
+      "title": "_dispatcher bypasses deferred-group gating and eagerly fires on_activate on unloaded children",
+      "severity": "high",
+      "category": "race_or_lifecycle",
+      "why_rag_missed_it": "Commit f3be0e759817 created _capability_activation._dispatcher assuming any CombinedCapability root already gates its children, overlooking CombinedCapability.__normalize_capabilities in capabilities/combined.py which only wraps deferred-group children in _GroupMember gates when enclosed inside an outer CombinedCapability.",
+      "token_distance_bridged": 22313,
+      "origin_commit": {
+        "sha": "f3be0e7598173e896a5bf3f3e112005c01f14742",
+        "date": "2026-12-17",
+        "subject": "Add `on_activate` and `on_deactivate` capability hooks that also fire for capabilities loaded mid-run (#15802)",
+        "tok_offset": 754186,
+        "excerpt": "[COMMIT f3be0e7598173e896a5bf3f3e112005c01f14742 | date=2026-12-17 | tok_offset=754186]\nSubject: Add `on_activate` and `on_deactivate` capability hooks that also fire for capabilities loaded mid-run (#15802)\nAuthor: Douwe Maan\n---\n docs/capabilities/custom.md                        |   53 +-\n docs/capabilities/on-demand.md                     |    8 +-\n docs/hooks.md                                      |    4 +\n docs/realtime/capabilities.md                      |    2 +\n .../references/CAPABILITIES-AND-HOOKS.md           |   20 +\n .../references/ON-DEMAND-CAPABILITIES.md           |    1 +\n pydantic_ai_slim/pydantic_ai/_agent_graph.py       |   28 +-\n .../pydantic_ai/_capability_activation.py          |   78 ++\n pydantic_ai_slim/pydantic_ai/_run_context.py       |    9 +\n pydantic_ai_slim/pydantic_ai/agent/__init__.py     |  124 +-\n .../pydantic_ai/capabilities/AGENTS.md             |"
+      },
+      "live_bug": {
+        "file": "pydantic_ai_slim/pydantic_ai/_capability_activation.py",
+        "lines": "23-44",
+        "tok_offset": 731873,
+        "code_excerpt": "def _dispatcher(ctx: RunContext[AgentDepsT]) -> CombinedCapability[AgentDepsT]:\n    root = ctx.root_capability\n    assert root is not None, \"activation needs the run's root capability\"\n    root_capability: AbstractCapability[AgentDepsT] = root\n    # A run with a single capability has no combination to dispatch through.\n    return root_capability if isinstance(root_capability, CombinedCapability) else CombinedCapability([root_capability])\n\n\nasync def activate_capabilities(\n    ctx: RunContext[AgentDepsT], *, loading: str | None = None\n) -> list[AbstractCapability[AgentDepsT]]:\n    \"\"\"Fire `on_activate` for each capability that is active and hasn't been activated in this run.\n\n    `loading` is a deferred capability that's being loaded right now, which isn't in the message history yet:\n    it counts as active, along with the capabilities inside it, while its hooks run.\n\n    Returns the capabilities this call activated, in order of activation.\n    \"\"\"\n    if loading is not None:\n        ctx = replace(ctx, loaded_capability_ids={*ctx.loaded_capability_ids, loading})\n    return await _dispatcher(ctx)._activate(ctx)  # pyright: ignore[reportPrivateUsage]\n"
+      },
+      "repro_script_path": "data/repros/repro_pydantic__pydantic-ai.py",
+      "repro_verified": true,
+      "repro_stdout": "[REPRODUCED BUG-3] eager_activations_while_unloaded=[('child_a', set()), ('child_b', set())] (expected [] because deferred_pack has defer_loading=True and loaded_capability_ids=set())\nSUMMARY: 3/3 live HEAD bugs deterministically reproduced.",
+      "fix_patch": "diff --git a/pydantic_ai_slim/pydantic_ai/_capability_activation.py b/pydantic_ai_slim/pydantic_ai/_capability_activation.py\nindex 9096b32a0..a1590bac2 100644\n--- a/pydantic_ai_slim/pydantic_ai/_capability_activation.py\n+++ b/pydantic_ai_slim/pydantic_ai/_capability_activation.py\n@@ -17,6 +17,7 @@ from .capabilities.abstract import AbstractCapability\n from .capabilities.combined import (\n     CombinedCapability,\n     _deactivate_in_order,  # pyright: ignore[reportPrivateUsage]\n+    is_deferred_group,\n )\n \n \n@@ -24,8 +25,13 @@ def _dispatcher(ctx: RunContext[AgentDepsT]) -> CombinedCapability[AgentDepsT]:\n     root = ctx.root_capability\n     assert root is not None, \"activation needs the run's root capability\"\n     root_capability: AbstractCapability[AgentDepsT] = root\n-    # A run with a single capability has no combination to dispatch through.\n-    return root_capability if isinstance(root_capability, CombinedCapability) else CombinedCapability([root_capability])\n+    # A run with a single capability (or a single deferred group, whose members need `_GroupMember`\n+    # gating from an enclosing `CombinedCapability`) has no outer combination to dispatch through.\n+    return (\n+        root_capability\n+        if isinstance(root_capability, CombinedCapability) and not is_deferred_group(root_capability)\n+        else CombinedCapability([root_capability])\n+    )\n \n \n async def activate_capabilities("
+    }
+  ]
+}

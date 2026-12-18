@@ -1,0 +1,249 @@
+{
+  "slug": "encode__httpx",
+  "repo": "encode/httpx",
+  "repo_url": "https://github.com/encode/httpx",
+  "head_sha": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+  "prompt_cache_key": "git-autopsy-v1-encode__httpx-e347fb5e93b9-1389cac91faa66963b8d8fa9",
+  "pack_stats": {
+    "prompt_tokens": 1760512,
+    "head_files": 114,
+    "commits_packed": 1486,
+    "chars": 7042049
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 2014092,
+    "cached_tokens": 0,
+    "uncached_tokens": 2014092,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 257431.3,
+    "total_ms": 257432.3,
+    "subq_cost_usd": 0.209601,
+    "dense_cost_usd": 4.028184
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 2013891,
+    "cached_tokens": 2013440,
+    "uncached_tokens": 451,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 99.98,
+    "ttft_ms": 234960.7,
+    "total_ms": 234962.4,
+    "subq_cost_usd": 0.028372,
+    "dense_cost_usd": 4.027782
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.3543,
+    "state_corruption_risk": 0.2528,
+    "auth_or_validation_bypass_risk": 0.5187,
+    "race_or_lifecycle_risk": 0.4162,
+    "sync_async_client_parity_drift_risk": 0.5424,
+    "url_redirect_auth_origin_risk": 0.7595,
+    "multipart_or_stream_length_risk": 0.5034,
+    "cookie_or_header_state_mutation_risk": 0.539
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "DigestAuth leaks cached _last_challenge across origins and signs stale pre-redirect URI on 3xx->401 flows",
+      "severity": "high",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit 8327e1345476 (#2463) added instance-wide `_last_challenge` reuse inside `httpx/_auth.py` without inspecting `Client._send_handling_auth` / `_send_handling_redirects` in `httpx/_client.py`, where redirects swap `request` for a new `response.request` and a single `Client` dispatches across multiple origins.",
+      "token_distance_bridged": 453858,
+      "origin_commit": {
+        "sha": "8327e1345476ca38bd058545585d14890823aeb8",
+        "date": "2022-11-29",
+        "subject": "reuse the digest auth state to avoid unnecessary requests (#2463)",
+        "tok_offset": 461098,
+        "excerpt": "+        if self._last_challenge:\n+            request.headers[\"Authorization\"] = self._build_auth_header(\n+                request, self._last_challenge\n+            )"
+      },
+      "live_bug": {
+        "file": "httpx/_auth.py",
+        "lines": "193-223",
+        "tok_offset": 7240,
+        "code_excerpt": "    def auth_flow(self, request: Request) -> typing.Generator[Request, Response, None]:\n        if self._last_challenge:\n            request.headers[\"Authorization\"] = self._build_auth_header(\n                request, self._last_challenge\n            )\n\n        response = yield request\n\n        if response.status_code != 401 or \"www-authenticate\" not in response.headers:\n            # If the response is not a 401 then we don't\n            # need to build an authenticated request.\n            return\n\n        for auth_header in response.headers.get_list(\"www-authenticate\"):\n            if auth_header.lower().startswith(\"digest \"):\n                break\n        else:\n            # If the response does not include a 'WWW-Authenticate: Digest ...'\n            # header, then we don't need to build an authenticated request.\n            return\n\n        self._last_challenge = self._parse_challenge(request, response, auth_header)\n        self._nonce_count = 1\n\n        request.headers[\"Authorization\"] = self._build_auth_header(\n            request, self._last_challenge\n        )\n        if response.cookies:\n            Cookies(response.cookies).set_cookie_header(request=request)\n        yield request\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__httpx.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-1 REPRODUCED] Redirect 301->401 sent stale Digest uri='/admin' to '/admin/' (status=400); subsequent cross-origin request to https://untrusted.example/webhook preemptively leaked Authorization='Digest username=\"alice\", realm=\"corp\", nonce=\"n1\", uri=\"/webhook\", r...'",
+      "fix_patch": "--- a/httpx/_auth.py\n+++ b/httpx/_auth.py\n@@ -188,10 +188,12 @@\n         self._username = to_bytes(username)\n         self._password = to_bytes(password)\n         self._last_challenge: _DigestAuthChallenge | None = None\n+        self._last_challenge_origin: tuple[str, str, int | None] | None = None\n         self._nonce_count = 1\n \n     def auth_flow(self, request: Request) -> typing.Generator[Request, Response, None]:\n-        if self._last_challenge:\n+        origin = (request.url.scheme, request.url.host, request.url.port)\n+        if self._last_challenge and self._last_challenge_origin == origin:\n             request.headers[\"Authorization\"] = self._build_auth_header(\n                 request, self._last_challenge\n             )\n@@ -211,15 +213,23 @@\n             # header, then we don't need to build an authenticated request.\n             return\n \n-        self._last_challenge = self._parse_challenge(request, response, auth_header)\n+        target_request = response.request\n+        self._last_challenge = self._parse_challenge(\n+            target_request, response, auth_header\n+        )\n+        self._last_challenge_origin = (\n+            target_request.url.scheme,\n+            target_request.url.host,\n+            target_request.url.port,\n+        )\n         self._nonce_count = 1\n \n-        request.headers[\"Authorization\"] = self._build_auth_header(\n-            request, self._last_challenge\n+        target_request.headers[\"Authorization\"] = self._build_auth_header(\n+            target_request, self._last_challenge\n         )\n         if response.cookies:\n-            Cookies(response.cookies).set_cookie_header(request=request)\n-        yield request\n+            Cookies(response.cookies).set_cookie_header(request=target_request)\n+        yield target_request\n \n     def _parse_challenge(\n         self, request: Request, response: Response, auth_header: str\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "Streaming file-like Request content declares wrong Content-Length on non-zero cursor offset or unflushed file buffers",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "`peek_filelike_length` in `httpx/_utils.py` was written in 2020 (#857) under `MultipartStream`'s assumption that `FileField.render_data()` rewinds `seek(0)`; a year later commit 2129a9789ad6 (#1619) reused it in `httpx/_content.py:encode_content()` for `IteratorByteStream`, which reads from the current offset without rewinding.",
+      "token_distance_bridged": 577651,
+      "origin_commit": {
+        "sha": "2129a9789ad6a9ffb8655644fbe43a5b3e908db9",
+        "date": "2021-04-30",
+        "subject": "Prefer `Content-Length` over `Transfer-Encoding: chunked` for `content=<file-like>` cases. (#1619)",
+        "tok_offset": 610222,
+        "excerpt": "+        content_length_or_none = peek_filelike_length(content)\n+\n+        if content_length_or_none is None:\n+            headers = {\"Transfer-Encoding\": \"chunked\"}\n+        else:\n+            headers = {\"Content-Length\": str(content_length_or_none)}"
+      },
+      "live_bug": {
+        "file": "httpx/_content.py",
+        "lines": "116-128",
+        "tok_offset": 32571,
+        "code_excerpt": "    elif isinstance(content, Iterable) and not isinstance(content, dict):\n        # `not isinstance(content, dict)` is a bit oddly specific, but it\n        # catches a case that's easy for users to make in error, and would\n        # otherwise pass through here, like any other bytes-iterable,\n        # because `dict` happens to be iterable. See issue #2491.\n        content_length_or_none = peek_filelike_length(content)\n\n        if content_length_or_none is None:\n            headers = {\"Transfer-Encoding\": \"chunked\"}\n        else:\n            headers = {\"Content-Length\": str(content_length_or_none)}\n        return headers, IteratorByteStream(content)  # type: ignore\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__httpx.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-2 REPRODUCED] Partial BytesIO at offset=7 declared Content-Length=14 for 7 streamed bytes; unflushed TemporaryFile multipart declared Content-Length=129 for 142 actual bytes",
+      "fix_patch": "--- a/httpx/_utils.py\n+++ b/httpx/_utils.py\n@@ -100,6 +100,8 @@\n     try:\n         # Is it an actual file?\n         fd = stream.fileno()\n+        if hasattr(stream, \"flush\"):\n+            stream.flush()\n         # Yup, seems to be an actual file.\n         length = os.fstat(fd).st_size\n     except (AttributeError, OSError):\n--- a/httpx/_content.py\n+++ b/httpx/_content.py\n@@ -119,6 +119,12 @@\n         # otherwise pass through here, like any other bytes-iterable,\n         # because `dict` happens to be iterable. See issue #2491.\n         content_length_or_none = peek_filelike_length(content)\n+        if content_length_or_none is not None and hasattr(content, \"tell\"):\n+            try:\n+                offset = content.tell()  # type: ignore[attr-defined]\n+                content_length_or_none = max(0, content_length_or_none - offset)\n+            except (AttributeError, OSError):\n+                content_length_or_none = None\n \n         if content_length_or_none is None:\n             headers = {\"Transfer-Encoding\": \"chunked\"}\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "Reading ASCII Headers lazily mutates _encoding to 'ascii' and crashes subsequent UTF-8 header writes",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 50d337e80783 (#820) changed `Headers.__setitem__` to `self._encoding or \"utf-8\"` assuming `_encoding` remains `None` until explicitly configured, missing that the 2019 `Headers.encoding` getter silently caches `self._encoding = \"ascii\"` on any read access.",
+      "token_distance_bridged": 963298,
+      "origin_commit": {
+        "sha": "50d337e807839c21e796fd8b01c67d8a672a9721",
+        "date": "2020-02-24",
+        "subject": "When setting headers, fallback to `utf-8` if no encoding is specified yet. (#820)",
+        "tok_offset": 1010170,
+        "excerpt": "-        set_key = key.lower().encode(self.encoding)\n-        set_value = value.encode(self.encoding)\n+        set_key = key.lower().encode(self._encoding or \"utf-8\")\n+        set_value = value.encode(self._encoding or \"utf-8\")"
+      },
+      "live_bug": {
+        "file": "httpx/_models.py",
+        "lines": "172-190",
+        "tok_offset": 46872,
+        "code_excerpt": "        if self._encoding is None:\n            for encoding in [\"ascii\", \"utf-8\"]:\n                for key, value in self.raw:\n                    try:\n                        key.decode(encoding)\n                        value.decode(encoding)\n                    except UnicodeDecodeError:\n                        break\n                else:\n                    # The else block runs if 'break' did not occur, meaning\n                    # all values fitted the encoding.\n                    self._encoding = encoding\n                    break\n            else:\n                # The ISO-8859-1 encoding covers all 256 code points in a byte,\n                # so will never raise decode errors.\n                self._encoding = \"iso-8859-1\"\n        return self._encoding\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__httpx.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-3 REPRODUCED] Fresh Headers accepted UTF-8 value, but reading h.get('X-Trace') mutated h._encoding='ascii' and raised UnicodeEncodeError: 'ascii' codec can't encode character '\\xfc' in position 1: ordinal not in range(128)",
+      "fix_patch": "--- a/httpx/_models.py\n+++ b/httpx/_models.py\n@@ -180,12 +180,10 @@\n                 else:\n                     # The else block runs if 'break' did not occur, meaning\n                     # all values fitted the encoding.\n-                    self._encoding = encoding\n-                    break\n-            else:\n-                # The ISO-8859-1 encoding covers all 256 code points in a byte,\n-                # so will never raise decode errors.\n-                self._encoding = \"iso-8859-1\"\n+                    return encoding\n+            # The ISO-8859-1 encoding covers all 256 code points in a byte,\n+            # so will never raise decode errors.\n+            return \"iso-8859-1\"\n         return self._encoding\n \n     @encoding.setter\n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "BaseClient._enforce_trailing_slash and _merge_url corrupt base_url query parameters via URL.raw_path concatenation",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 9005bd5df601 (#1407) switched `_enforce_trailing_slash` and `_merge_url` in `httpx/_client.py` from `url.path` to `url.raw_path` to preserve `%2F`, overlooking the `httpx/_urls.py` contract that `URL.raw_path` includes `?query`.",
+      "token_distance_bridged": 673464,
+      "origin_commit": {
+        "sha": "9005bd5df6019580c696788b769ba0faeb9053e5",
+        "date": "2020-12-02",
+        "subject": "Properly encoded slashes when using `base_url` (#1407)",
+        "tok_offset": 684560,
+        "excerpt": "-        if url.path.endswith(\"/\"):\n+        if url.raw_path.endswith(b\"/\"):\n             return url\n-        return url.copy_with(path=url.path + \"/\")\n+        return url.copy_with(raw_path=url.raw_path + b\"/\")"
+      },
+      "live_bug": {
+        "file": "httpx/_client.py",
+        "lines": "234-238",
+        "tok_offset": 11096,
+        "code_excerpt": "    def _enforce_trailing_slash(self, url: URL) -> URL:\n        if url.raw_path.endswith(b\"/\"):\n            return url\n        return url.copy_with(raw_path=url.raw_path + b\"/\")\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__httpx.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-4 REPRODUCED] Client(base_url='https://api.example.com/v1?api_key=secret').build_request('GET', '/users') produced url='https://api.example.com/v1?api_key=secret/users' (path='/v1', api_key='secret/users')",
+      "fix_patch": "--- a/httpx/_client.py\n+++ b/httpx/_client.py\n@@ -232,9 +232,11 @@\n         return self._trust_env\n \n     def _enforce_trailing_slash(self, url: URL) -> URL:\n-        if url.raw_path.endswith(b\"/\"):\n+        raw_path, sep, raw_query = url.raw_path.partition(b\"?\")\n+        if raw_path.endswith(b\"/\"):\n             return url\n-        return url.copy_with(raw_path=url.raw_path + b\"/\")\n+        updated_raw_path = raw_path + b\"/\" + (sep + raw_query if sep else b\"\")\n+        return url.copy_with(raw_path=updated_raw_path)\n \n     def _get_proxy_map(\n         self, proxy: ProxyTypes | None, allow_env_proxies: bool\n@@ -406,8 +408,21 @@\n             # URL('https://www.example.com/subpath/')\n             # >>> client.build_request(\"GET\", \"/path\").url\n             # URL('https://www.example.com/subpath/path')\n-            merge_raw_path = self.base_url.raw_path + merge_url.raw_path.lstrip(b\"/\")\n-            return self.base_url.copy_with(raw_path=merge_raw_path)\n+            base_path, base_sep, base_query = self.base_url.raw_path.partition(b\"?\")\n+            rel_path, rel_sep, rel_query = merge_url.raw_path.partition(b\"?\")\n+            joined_path = base_path + rel_path.lstrip(b\"/\")\n+            if base_sep and rel_sep:\n+                joined_raw = joined_path + b\"?\" + base_query + b\"&\" + rel_query\n+            elif rel_sep:\n+                joined_raw = joined_path + b\"?\" + rel_query\n+            elif base_sep:\n+                joined_raw = joined_path + b\"?\" + base_query\n+            else:\n+                joined_raw = joined_path\n+            merged = self.base_url.copy_with(raw_path=joined_raw)\n+            if merge_url.fragment:\n+                merged = merged.copy_with(fragment=merge_url.fragment)\n+            return merged\n         return merge_url\n \n     def _merge_cookies(self, cookies: CookieTypes | None = None) -> CookieTypes | None:\n"
+    },
+    {
+      "id": "BUG-5",
+      "title": "urlparse fails to normalize default ports on uppercase schemes and crashes on bracketed IPv6 netloc overrides",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "When commit 57daabf67370 (#2252) dropped `rfc3986` for a custom parser in `httpx/_urlparse.py`, `urlparse()` passed un-lowercased `scheme` to `normalize_port()` and split `netloc` with `netloc.partition(':')`, breaking uppercase-scheme origin equality and IPv6 `copy_with(netloc=...)` callers.",
+      "token_distance_bridged": 354939,
+      "origin_commit": {
+        "sha": "57daabf673705954afa94686c0002801c93d31f3",
+        "date": "2023-01-10",
+        "subject": "Drop `rfc3986` requirement. (#2252)",
+        "tok_offset": 430295,
+        "excerpt": "-* `rfc3986` - URL parsing & normalization.\n-  * `idna` - Internationalized domain name support.\n+* `idna` - Internationalized domain name support."
+      },
+      "live_bug": {
+        "file": "httpx/_urlparse.py",
+        "lines": "239-244",
+        "tok_offset": 75356,
+        "code_excerpt": "    # Replace \"netloc\" with \"host and \"port\".\n    if \"netloc\" in kwargs:\n        netloc = kwargs.pop(\"netloc\") or \"\"\n        kwargs[\"host\"], _, kwargs[\"port\"] = netloc.partition(\":\")\n\n    # Replace \"username\" and/or \"password\" with \"userinfo\"."
+      },
+      "repro_script_path": "data/repros/repro_encode__httpx.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-5 REPRODUCED] URL('HTTP://example.com:80/test').port=80 (!= lower None, eq=False); copy_with(netloc=b'[::1]:8080') raised InvalidURL('Invalid port: ':1]:8080'')",
+      "fix_patch": "--- a/httpx/_urlparse.py\n+++ b/httpx/_urlparse.py\n@@ -239,7 +239,12 @@\n     # Replace \"netloc\" with \"host and \"port\".\n     if \"netloc\" in kwargs:\n         netloc = kwargs.pop(\"netloc\") or \"\"\n-        kwargs[\"host\"], _, kwargs[\"port\"] = netloc.partition(\":\")\n+        if netloc.startswith(\"[\"):\n+            host_bracket, _, rest = netloc.partition(\"]\")\n+            kwargs[\"host\"] = f\"{host_bracket}]\" if \"]\" in netloc else netloc\n+            kwargs[\"port\"] = rest[1:] if rest.startswith(\":\") else rest\n+        else:\n+            kwargs[\"host\"], _, kwargs[\"port\"] = netloc.partition(\":\")\n \n     # Replace \"username\" and/or \"password\" with \"userinfo\".\n     if \"username\" in kwargs or \"password\" in kwargs:\n@@ -318,7 +323,7 @@\n     parsed_scheme: str = scheme.lower()\n     parsed_userinfo: str = quote(userinfo, safe=USERINFO_SAFE)\n     parsed_host: str = encode_host(host)\n-    parsed_port: int | None = normalize_port(port, scheme)\n+    parsed_port: int | None = normalize_port(port, parsed_scheme)\n \n     has_scheme = parsed_scheme != \"\"\n     has_authority = (\n"
+    },
+    {
+      "id": "BUG-6",
+      "title": "URL.host leaves subdomain IDNA punycode labels undecoded due to startswith('xn--') check",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 57daabf67370 (#2252) encoded all domain labels with `idna.encode()` in `httpx/_urlparse.py`, but gated decoding in `httpx/_urls.py:URL.host` on `host.startswith('xn--')`, leaving non-leading punycode labels like `www.xn--mller-kva.de` undecoded.",
+      "token_distance_bridged": 349632,
+      "origin_commit": {
+        "sha": "57daabf673705954afa94686c0002801c93d31f3",
+        "date": "2023-01-10",
+        "subject": "Drop `rfc3986` requirement. (#2252)",
+        "tok_offset": 430295,
+        "excerpt": " httpx/_urlparse.py       | 435 +++++++++++++++++++++++++++++++++++++++++++++++\n httpx/_urls.py           | 290 +++++++++----------------------"
+      },
+      "live_bug": {
+        "file": "httpx/_urls.py",
+        "lines": "188-194",
+        "tok_offset": 80663,
+        "code_excerpt": "        host: str = self._uri_reference.host\n\n        if host.startswith(\"xn--\"):\n            host = idna.decode(host)\n\n        return host\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__httpx.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-6 REPRODUCED] URL('http://müller.de/').host='müller.de' decoded to Unicode, but URL('http://www.müller.de/').host='www.xn--mller-kva.de' remained raw punycode",
+      "fix_patch": "--- a/httpx/_urls.py\n+++ b/httpx/_urls.py\n@@ -187,7 +187,7 @@\n         \"\"\"\n         host: str = self._uri_reference.host\n \n-        if host.startswith(\"xn--\"):\n+        if \"xn--\" in host:\n             host = idna.decode(host)\n \n         return host\n"
+    },
+    {
+      "id": "BUG-7",
+      "title": "QueryParams.__hash__ violates Python hash/equality contract against order-independent __eq__",
+      "severity": "medium",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 2abb2f214a57 (#1600) introduced immutable `QueryParams` with `__hash__` hashing `str(self)` in insertion order, drifting from `__eq__` which compares `sorted(self.multi_items())` regardless of parameter order.",
+      "token_distance_bridged": 537382,
+      "origin_commit": {
+        "sha": "2abb2f214a57f990d7f4cda0f51d476b47cef165",
+        "date": "2021-04-26",
+        "subject": "Immutable QueryParams (#1600)",
+        "tok_offset": 622253,
+        "excerpt": "Subject: Immutable QueryParams (#1600)\nAuthor: Tom Christie"
+      },
+      "live_bug": {
+        "file": "httpx/_urls.py",
+        "lines": "615-622",
+        "tok_offset": 84871,
+        "code_excerpt": "    def __hash__(self) -> int:\n        return hash(str(self))\n\n    def __eq__(self, other: typing.Any) -> bool:\n        if not isinstance(other, self.__class__):\n            return False\n        return sorted(self.multi_items()) == sorted(other.multi_items())\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__httpx.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-7 REPRODUCED] QueryParams('a=1&b=2') == QueryParams('b=2&a=1') is True, but hash(q1)!=hash(q2) and len({q1, q2})==2",
+      "fix_patch": "--- a/httpx/_urls.py\n+++ b/httpx/_urls.py\n@@ -613,7 +613,7 @@\n         return bool(self._dict)\n \n     def __hash__(self) -> int:\n-        return hash(str(self))\n+        return hash(tuple(sorted(self.multi_items())))\n \n     def __eq__(self, other: typing.Any) -> bool:\n         if not isinstance(other, self.__class__):\n"
+    },
+    {
+      "id": "BUG-8",
+      "title": "GZipDecoder silently truncates RFC 1952 multi-member concatenated gzip responses after the first member",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "`GZipDecoder` was written in the 2019 initial decoder commit fcc1fe1233c5 (1.72M tokens away in git history) assuming a single zlib stream per response; when commit 392dbe45f086 (#3139) added multi-frame `unused_data` draining to `ZStandardDecoder`, `GZipDecoder` was left unpatched and silently drops subsequent RFC 1952 gzip members.",
+      "token_distance_bridged": 1715616,
+      "origin_commit": {
+        "sha": "fcc1fe1233c5a47d65ba6d39619a16873efafc70",
+        "date": "2019-04-05",
+        "subject": "Decoder support",
+        "tok_offset": 1750300,
+        "excerpt": "Subject: Decoder support\nAuthor: Tom Christie\n---\n httpcore/api.py      | 47 ++++++++++++++++++++++++++---------------------\n httpcore/decoders.py | 41 +++++++++++++++++++++++++++++++++++++++++"
+      },
+      "live_bug": {
+        "file": "httpx/_decoders.py",
+        "lines": "92-106",
+        "tok_offset": 34684,
+        "code_excerpt": "    def __init__(self) -> None:\n        self.decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)\n\n    def decode(self, data: bytes) -> bytes:\n        try:\n            return self.decompressor.decompress(data)\n        except zlib.error as exc:\n            raise DecodingError(str(exc)) from exc\n\n    def flush(self) -> bytes:\n        try:\n            return self.decompressor.flush()\n        except zlib.error as exc:  # pragma: no cover\n            raise DecodingError(str(exc)) from exc\n"
+      },
+      "repro_script_path": "data/repros/repro_encode__httpx.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-8 REPRODUCED] Multi-member gzip payload decoded to b'hello ' (6 bytes) instead of b'hello world' (11 bytes)",
+      "fix_patch": "--- a/httpx/_decoders.py\n+++ b/httpx/_decoders.py\n@@ -93,10 +93,16 @@\n         self.decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)\n \n     def decode(self, data: bytes) -> bytes:\n-        try:\n-            return self.decompressor.decompress(data)\n+        output = io.BytesIO()\n+        try:\n+            output.write(self.decompressor.decompress(data))\n+            while self.decompressor.eof and self.decompressor.unused_data:\n+                unused_data = self.decompressor.unused_data\n+                self.decompressor = zlib.decompressobj(zlib.MAX_WBITS | 16)\n+                output.write(self.decompressor.decompress(unused_data))\n         except zlib.error as exc:\n             raise DecodingError(str(exc)) from exc\n+        return output.getvalue()\n \n     def flush(self) -> bytes:\n         try:\n"
+    }
+  ]
+}
