@@ -1,0 +1,174 @@
+{
+  "slug": "pallets__click",
+  "repo": "pallets/click",
+  "repo_url": "https://github.com/pallets/click",
+  "head_sha": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+  "prompt_cache_key": "git-autopsy-v1-pallets__click-656c391b60c9-626c18a3b065a9d95427b58e",
+  "pack_stats": {
+    "prompt_tokens": 1909266,
+    "head_files": 173,
+    "commits_packed": 1800,
+    "chars": 7637066
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 2240844,
+    "cached_tokens": 0,
+    "uncached_tokens": 2240844,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 237006.8,
+    "total_ms": 237007.2,
+    "subq_cost_usd": 0.232276,
+    "dense_cost_usd": 4.481688
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 2240497,
+    "cached_tokens": 2240256,
+    "uncached_tokens": 241,
+    "completion_tokens": 8902,
+    "reasoning_tokens": 7678,
+    "cache_hit_pct": 99.99,
+    "ttft_ms": 115391.3,
+    "total_ms": 128325.2,
+    "subq_cost_usd": 0.026878,
+    "dense_cost_usd": 4.480994
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.545,
+    "state_corruption_risk": 0.3831,
+    "auth_or_validation_bypass_risk": 0.4098,
+    "race_or_lifecycle_risk": 0.5694,
+    "parser_rewrite_and_option_resolution_risk": 0.9689,
+    "context_lifecycle_and_cleanup_risk": 0.7291,
+    "shell_completion_and_type_casting_risk": 0.6946,
+    "formatting_termui_and_deprecation_risk": 0.8385
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "_AtomicFile.close ignores delete=True and overwrites target file on exception",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 262c275d8513 ('Fixed broken tests and behavior on windows.', 2015-11-05) updated `_AtomicFile.close(self, delete=False)` in `_compat.py` to replace the target file across platforms while `__exit__` passes `delete=exc_type is not None`; chunked retrieval misses that `close()` never checks `delete` and unconditionally calls `os.replace()` even on exceptions.",
+      "token_distance_bridged": 1787178,
+      "origin_commit": {
+        "sha": "262c275d8513a377fdc741695c7ab11920fc8391",
+        "date": "2015-11-05",
+        "subject": "Fixed broken tests and behavior on windows.",
+        "tok_offset": 1798445,
+        "excerpt": "-        _rename(self._tmp_filename, self._real_filename)\n+        if not _can_replace:\n+            try:\n+                os.remove(self._real_filename)\n+            except OSError:\n+                pass\n+        _replace(self._tmp_filename, self._real_filename)"
+      },
+      "live_bug": {
+        "file": "src/click/_compat.py",
+        "lines": "466-486",
+        "tok_offset": 11267,
+        "code_excerpt": "    def close(self, delete: bool = False) -> None:\n        if self.closed:\n            return\n        self._f.close()\n        os.replace(self._tmp_filename, self._real_filename)\n        self.closed = True\n\n    def __getattr__(self, name: str) -> t.Any:\n        return getattr(self._f, name)\n\n    def __enter__(self) -> t.Self:\n        return self\n\n    def __exit__(\n        self,\n        exc_type: type[BaseException] | None,\n        exc_value: BaseException | None,\n        tb: TracebackType | None,\n    ) -> None:\n        self.close(delete=exc_type is not None)\n\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__click.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-1 REPRODUCED] click.open_file(..., 'w', atomic=True) ignored delete=True on RuntimeError in __exit__ and overwrote target file with partial content '{\"partial_corrupted\": '",
+      "fix_patch": "--- a/src/click/_compat.py\n+++ b/src/click/_compat.py\n@@ -467,7 +467,13 @@\n         if self.closed:\n             return\n         self._f.close()\n-        os.replace(self._tmp_filename, self._real_filename)\n+        if delete:\n+            try:\n+                os.unlink(self._tmp_filename)\n+            except OSError:\n+                pass\n+        else:\n+            os.replace(self._tmp_filename, self._real_filename)\n         self.closed = True\n \n     def __getattr__(self, name: str) -> t.Any:\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "Context.__exit__ skips pop_context() when teardown callbacks raise, leaking thread-local context",
+      "severity": "high",
+      "category": "race_or_lifecycle",
+      "why_rag_missed_it": "Commit 851ce7fc58d5 (2015-09-15, 'Pop the context after closing and not before') moved `pop_context()` after `self.close()` in `Context.__exit__`, and commit 555fa9bb3777 (2025-09-11) replaced `self.close()` with `_close_with_exception_info()`; neither wrapped teardown in `try ... finally`, so any `call_on_close` or `with_resource` exception permanently leaks the closed `Context`.",
+      "token_distance_bridged": 1782387,
+      "origin_commit": {
+        "sha": "851ce7fc58d5ee57e3910a12094d3df986bb0ff8",
+        "date": "2015-09-15",
+        "subject": "Pop the context after closing and not before.  This fixes #412",
+        "tok_offset": 1814920,
+        "excerpt": "     def __exit__(self, exc_type, exc_value, tb):\n-        pop_context()\n         self._depth -= 1\n         if self._depth == 0:\n             self.close()\n+        pop_context()"
+      },
+      "live_bug": {
+        "file": "src/click/core.py",
+        "lines": "569-581",
+        "tok_offset": 32533,
+        "code_excerpt": "    def __exit__(\n        self,\n        exc_type: type[BaseException] | None,\n        exc_value: BaseException | None,\n        tb: TracebackType | None,\n    ) -> bool | None:\n        self._depth -= 1\n        exit_result: bool | None = None\n        if self._depth == 0:\n            exit_result = self._close_with_exception_info(exc_type, exc_value, tb)\n        pop_context()\n\n        return exit_result\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__click.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-2 REPRODUCED] Context.__exit__ raised RuntimeError in call_on_close and skipped pop_context(), leaving closed <click.core.Context object at 0x105a5e660> stuck on get_current_context()",
+      "fix_patch": "--- a/src/click/core.py\n+++ b/src/click/core.py\n@@ -574,9 +574,13 @@\n     ) -> bool | None:\n         self._depth -= 1\n         exit_result: bool | None = None\n-        if self._depth == 0:\n-            exit_result = self._close_with_exception_info(exc_type, exc_value, tb)\n-        pop_context()\n+        try:\n+            if self._depth == 0:\n+                exit_result = self._close_with_exception_info(\n+                    exc_type, exc_value, tb\n+                )\n+        finally:\n+            pop_context()\n \n         return exit_result\n \n@@ -720,9 +724,11 @@\n \n         :return: Whatever ``exit_stack.__exit__()`` returns.\n         \"\"\"\n-        exit_result = self._exit_stack.__exit__(exc_type, exc_value, tb)\n-        # In case the context is reused, create a new exit stack.\n-        self._exit_stack = ExitStack()\n+        try:\n+            exit_result = self._exit_stack.__exit__(exc_type, exc_value, tb)\n+        finally:\n+            # In case the context is reused, create a new exit stack.\n+            self._exit_stack = ExitStack()\n \n         return exit_result\n \n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "_FixupStream.writable probes write(b'') twice and never probes write('') on text streams",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit fde47b4b4f97 (2024-11-09, 'Fix issues previously type ignored.') silenced a mypy `# type: ignore` on `_FixupStream.writable` by changing `self._stream.write(\"\")` to `self._stream.write(b\"\")`, leaving two identical binary probes in nested `try` blocks and causing text-only streams without a `.writable()` method to report `writable() == False`.",
+      "token_distance_bridged": 1006216,
+      "origin_commit": {
+        "sha": "fde47b4b4f978f179b9dff34583cb2b99021f482",
+        "date": "2024-11-09",
+        "subject": "Fix issues previously type ignored.",
+        "tok_offset": 1014133,
+        "excerpt": "         try:\n-            self._stream.write(\"\")  # type: ignore\n+            self._stream.write(b\"\")\n         except Exception:\n             try:\n                 self._stream.write(b\"\")"
+      },
+      "live_bug": {
+        "file": "src/click/_compat.py",
+        "lines": "128-141",
+        "tok_offset": 7917,
+        "code_excerpt": "    def writable(self) -> bool:\n        if self._force_writable:\n            return True\n        x = getattr(self._stream, \"writable\", None)\n        if x is not None:\n            return t.cast(bool, x())\n        try:\n            self._stream.write(b\"\")\n        except Exception:\n            try:\n                self._stream.write(b\"\")\n            except Exception:\n                return False\n        return True\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__click.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-3 REPRODUCED] _FixupStream(MinimalTextWriter).writable() returned False after probing write(b'') twice with TypeError instead of write(''), even though write('ok') succeeded",
+      "fix_patch": "--- a/src/click/_compat.py\n+++ b/src/click/_compat.py\n@@ -132,7 +132,7 @@\n         if x is not None:\n             return t.cast(bool, x())\n         try:\n-            self._stream.write(b\"\")\n+            self._stream.write(\"\")  # type: ignore[arg-type]\n         except Exception:\n             try:\n                 self._stream.write(b\"\")\n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "Path.convert(executable=True) calls os.access on unresolved value instead of resolved rv",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 06b158831f30 (2021-06-17) added `executable` validation to `Path.convert()` in `src/click/types.py` by calling `os.access(value, os.X_OK)` right below `os.access(rv, os.R_OK)` and `os.access(rv, os.W_OK)`. When `resolve_path=True` collapses a non-existent segment via `os.path.realpath`, `stat`/`R_OK`/`W_OK` succeed on `rv` while `X_OK` fails on raw `value`.",
+      "token_distance_bridged": 1095604,
+      "origin_commit": {
+        "sha": "06b158831f30b3ee986705d143e5264fee9c765e",
+        "date": "2021-06-17",
+        "subject": "add an ability to check that a Path has an executable bit set",
+        "tok_offset": 1225578,
+        "excerpt": "+            if self.executable and not os.access(value, os.X_OK):\n+                self.fail(\n+                    _(\"{name} {filename!r} is not executable.\").format("
+      },
+      "live_bug": {
+        "file": "src/click/types.py",
+        "lines": "1195-1202",
+        "tok_offset": 129974,
+        "code_excerpt": "            if self.executable and not os.access(value, os.X_OK):\n                self.fail(\n                    _(\"{name} {filename!r} is not executable.\").format(\n                        name=self.name.title(), filename=format_filename(value)\n                    ),\n                    param,\n                    ctx,\n                )\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__click.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-4 REPRODUCED] Path(exists=True, resolve_path=True, executable=True).convert('/Volumes/ExternalSSD/tmp/tmpu0i1jfbr/nonexistent_dir/../run.sh') passed stat/R_OK/W_OK on rv='/Volumes/ExternalSSD/tmp/tmpu0i1jfbr/run.sh' but failed with \"Path '/Volumes/ExternalSSD/tmp/tmpu0i1jfbr/nonexistent_dir/../run.sh' is not executable.\"",
+      "fix_patch": "--- a/src/click/types.py\n+++ b/src/click/types.py\n@@ -1192,7 +1192,7 @@\n                     ctx,\n                 )\n \n-            if self.executable and not os.access(value, os.X_OK):\n+            if self.executable and not os.access(rv, os.X_OK):\n                 self.fail(\n                     _(\"{name} {filename!r} is not executable.\").format(\n                         name=self.name.title(), filename=format_filename(value)\n"
+    },
+    {
+      "id": "BUG-5",
+      "title": "ProgressBar.format_bar raises IndexError on indeterminate bars when cos(pos * time_per_iteration) == 1.0",
+      "severity": "medium",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Since the 2014 `ProgressBar.format_bar()` scaling `(cos(...) / 2.0 + 0.5) * self.width` reaches `self.width` when `cos == 1.0`, commit acc91bc4f47e (2020-10-31, #1698) added `update_min_steps` and allowed `update(0)` / `make_step(0)` to populate `time_per_iteration > 0` while `pos == 0`, triggering `chars[self.width]` -> `IndexError`.",
+      "token_distance_bridged": 1359658,
+      "origin_commit": {
+        "sha": "acc91bc4f47e38f43277fcdfd8ca855734c4fbbc",
+        "date": "2020-10-31",
+        "subject": "skip frequent progress bar renders (#1698)",
+        "tok_offset": 1373888,
+        "excerpt": "+        self._completed_intervals += n_steps\n+\n+        if self._completed_intervals >= self.update_min_steps:\n+            self.make_step(self._completed_intervals)"
+      },
+      "live_bug": {
+        "file": "src/click/_termui_impl.py",
+        "lines": "204-221",
+        "tok_offset": 14230,
+        "code_excerpt": "    def format_bar(self) -> str:\n        if self.length is not None:\n            bar_length = int(self.pct * self.width)\n            bar = self.fill_char * bar_length\n            bar += self.empty_char * (self.width - bar_length)\n        elif self.finished:\n            bar = self.fill_char * self.width\n        else:\n            chars = list(self.empty_char * (self.width or 1))\n            if self.time_per_iteration != 0:\n                chars[\n                    int(\n                        (math.cos(self.pos * self.time_per_iteration) / 2.0 + 0.5)\n                        * self.width\n                    )\n                ] = self.fill_char\n            bar = \"\".join(chars)\n        return bar\n"
+      },
+      "repro_script_path": "data/repros/repro_pallets__click.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-5 REPRODUCED] Indeterminate click.progressbar(..., width=10, update_min_steps=0) crashed in format_bar() with IndexError: list assignment index out of range when cos(pos * time_per_iteration) == 1.0 evaluated index to width=10",
+      "fix_patch": "--- a/src/click/_termui_impl.py\n+++ b/src/click/_termui_impl.py\n@@ -210,11 +210,11 @@\n             bar = self.fill_char * self.width\n         else:\n             chars = list(self.empty_char * (self.width or 1))\n-            if self.time_per_iteration != 0:\n+            if self.time_per_iteration != 0 and self.width > 0:\n                 chars[\n                     int(\n                         (math.cos(self.pos * self.time_per_iteration) / 2.0 + 0.5)\n-                        * self.width\n+                        * (self.width - 1)\n                     )\n                 ] = self.fill_char\n             bar = \"\".join(chars)\n"
+    }
+  ]
+}

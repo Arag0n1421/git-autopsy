@@ -1,0 +1,249 @@
+{
+  "slug": "psf__requests",
+  "repo": "psf/requests",
+  "repo_url": "https://github.com/psf/requests",
+  "head_sha": "76dfda3dbbe33933fa68700320ad889a3b97aa6a",
+  "prompt_cache_key": "git-autopsy-v1-psf__requests-76dfda3dbbe3-09ad5db5ab7e16f25d0220c2",
+  "pack_stats": {
+    "prompt_tokens": 1110031,
+    "head_files": 122,
+    "commits_packed": 1800,
+    "chars": 4440125
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1500865,
+    "cached_tokens": 0,
+    "uncached_tokens": 1500865,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 188385.3,
+    "total_ms": 188386.0,
+    "subq_cost_usd": 0.158278,
+    "dense_cost_usd": 3.00173
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1501028,
+    "cached_tokens": 1500800,
+    "uncached_tokens": 228,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 99.98,
+    "ttft_ms": 121307.8,
+    "total_ms": 121310.5,
+    "subq_cost_usd": 0.023223,
+    "dense_cost_usd": 3.002056
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.4177,
+    "state_corruption_risk": 0.4028,
+    "auth_or_validation_bypass_risk": 0.5678,
+    "race_or_lifecycle_risk": 0.418,
+    "redirect_auth_header_stripping_risk": 0.5827,
+    "cookie_jar_domain_path_mutation_risk": 0.5159,
+    "session_adapter_pool_lifecycle_risk": 0.6492,
+    "encoding_or_stream_length_risk": 0.7695
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "HTTPDigestAuth leaks cached last_nonce and challenge credentials across origins on Session reuse",
+      "severity": "high",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit 857e9b7ac20c (2018-08-14) reworked `SessionRedirectMixin.should_strip_auth` in `src/requests/sessions.py` to enforce `(scheme, hostname, port)` isolation for `Authorization` headers, while `HTTPDigestAuth` in `src/requests/auth.py` kept storing `_thread_local.last_nonce` and `_thread_local.chal` without any origin binding and preemptively signs Digest headers for any host.",
+      "token_distance_bridged": 528194,
+      "origin_commit": {
+        "sha": "857e9b7ac20c3accf4cc328f594aecb8b6a644a6",
+        "date": "2018-08-14",
+        "subject": "Rework authorization stripping logic as discussed",
+        "tok_offset": 624968,
+        "excerpt": "+    def should_strip_auth(self, old_url, new_url):\n+        old_parsed = urlparse(old_url)\n+        new_parsed = urlparse(new_url)\n+        if old_parsed.hostname != new_parsed.hostname:\n+            return True"
+      },
+      "live_bug": {
+        "file": "src/requests/auth.py",
+        "lines": "321-343",
+        "tok_offset": 96774,
+        "code_excerpt": "    def __call__(self, r: PreparedRequest) -> PreparedRequest:\n        # Initialize per-thread state, if needed\n        self.init_per_thread_state()\n        # If we have a saved nonce, skip the 401\n        if self._thread_local.last_nonce:\n            _digest_auth = self.build_digest_header(\n                cast(str, r.method), cast(str, r.url)\n            )\n            if _digest_auth:\n                r.headers[\"Authorization\"] = _digest_auth\n        if (tell := getattr(r.body, \"tell\", None)) is not None:\n            self._thread_local.pos = tell()\n        else:\n            # In the case of HTTPDigestAuth being reused and the body of\n            # the previous request was a file-like object, pos has the\n            # file position of the previous body. Ensure it's set to\n            # None.\n            self._thread_local.pos = None\n        r.register_hook(\"response\", self.handle_401)\n        r.register_hook(\"response\", self.handle_redirect)\n        self._thread_local.num_401_calls = 1\n\n        return r\n"
+      },
+      "repro_script_path": "data/repros/repro_psf__requests.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-1 REPRODUCED] After authenticating to https://trusted.example/secret, subsequent request to https://evil.example/webhook preemptively leaked Authorization='Digest username=\"alice\", realm=\"corp\", nonce=\"n1\", uri=\"/webhook\", respo...'",
+      "fix_patch": "diff --git a/src/requests/auth.py b/src/requests/auth.py\nindex aff9b5ba..7f1cabc5 100644\n--- a/src/requests/auth.py\n+++ b/src/requests/auth.py\n@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Final, cast, overload\n from ._internal_utils import to_native_string\n from .compat import basestring, str, urlparse\n from .cookies import extract_cookies_to_jar\n-from .utils import parse_dict_header\n+from .utils import DEFAULT_PORTS, parse_dict_header\n \n if TYPE_CHECKING:\n     from http.cookiejar import CookieJar\n@@ -149,11 +149,21 @@ class HTTPDigestAuth(AuthBase):\n         if not hasattr(self._thread_local, \"init\"):\n             self._thread_local.init = True\n             self._thread_local.last_nonce = \"\"\n+            self._thread_local.last_origin = None\n             self._thread_local.nonce_count = 0\n             self._thread_local.chal = {}\n             self._thread_local.pos = None\n             self._thread_local.num_401_calls = None\n \n+    @staticmethod\n+    def _origin_for(url: str) -> tuple[str, str | None, int | None]:\n+        parsed = urlparse(url)\n+        scheme = (parsed.scheme or \"\").lower()\n+        port = (\n+            parsed.port if parsed.port is not None else DEFAULT_PORTS.get(scheme)\n+        )\n+        return (scheme, parsed.hostname, port)\n+\n     def build_digest_header(self, method: str, url: str) -> str | None:\n         \"\"\"\n         :rtype: str\n@@ -304,10 +314,15 @@ class HTTPDigestAuth(AuthBase):\n             extract_cookies_to_jar(cookie_jar, r.request, r.raw)\n             prep.prepare_cookies(cookie_jar)\n \n+            origin = self._origin_for(cast(str, prep.url))\n+            if self._thread_local.last_origin != origin:\n+                self._thread_local.last_nonce = \"\"\n+                self._thread_local.nonce_count = 0\n             _digest_auth = self.build_digest_header(\n                 cast(str, prep.method), cast(str, prep.url)\n             )\n             if _digest_auth:\n+                self._thread_local.last_origin = origin\n                 prep.headers[\"Authorization\"] = _digest_auth\n             _r = r.connection.send(prep, **kwargs)\n             _r.history.append(r)\n@@ -321,8 +336,12 @@ class HTTPDigestAuth(AuthBase):\n     def __call__(self, r: PreparedRequest) -> PreparedRequest:\n         # Initialize per-thread state, if needed\n         self.init_per_thread_state()\n-        # If we have a saved nonce, skip the 401\n-        if self._thread_local.last_nonce:\n+        # If we have a saved nonce for the same origin, skip the 401\n+        if (\n+            self._thread_local.last_nonce\n+            and self._thread_local.last_origin\n+            == self._origin_for(cast(str, r.url))\n+        ):\n             _digest_auth = self.build_digest_header(\n                 cast(str, r.method), cast(str, r.url)\n             )\ndiff --git a/tests/certs/mtls/client/ca b/tests/certs/mtls/client/ca\ndeleted file mode 120000\nindex 85c8e8f2..00000000\n--- a/tests/certs/mtls/client/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../../expired/ca/\n\\ No newline at end of file\ndiff --git a/tests/certs/valid/ca b/tests/certs/valid/ca\ndeleted file mode 120000\nindex 46f26c39..00000000\n--- a/tests/certs/valid/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../expired/ca\n\\ No newline at end of file\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "HTTPDigestAuth.handle_401 silently drops 401 Set-Cookie headers when request already has Cookie",
+      "severity": "high",
+      "category": "state_corruption",
+      "why_rag_missed_it": "`PreparedRequest.prepare_cookies` in `src/requests/models.py` documents that `cookielib` refuses to regenerate an existing `Cookie` header unless popped first, and commit 47cb8bae1afe in `src/requests/sessions.py` maintained `headers.pop('Cookie', None)` in `resolve_redirects`, whereas `HTTPDigestAuth.handle_401` in `src/requests/auth.py` calls `prep.prepare_cookies(cookie_jar)` on a copied request without clearing `Cookie`.",
+      "token_distance_bridged": 466563,
+      "origin_commit": {
+        "sha": "47cb8bae1afedb600007683048eff4572850a34e",
+        "date": "2019-05-29",
+        "subject": "Update sessions.py",
+        "tok_offset": 563148,
+        "excerpt": "             headers = prepared_request.headers\n-            try:\n-                del headers['Cookie']\n-            except KeyError:\n-                pass\n+            headers.pop('Cookie', None)"
+      },
+      "live_bug": {
+        "file": "src/requests/auth.py",
+        "lines": "302-312",
+        "tok_offset": 96585,
+        "code_excerpt": "            prep = r.request.copy()\n            cookie_jar = cast(\"CookieJar\", prep._cookies)\n            extract_cookies_to_jar(cookie_jar, r.request, r.raw)\n            prep.prepare_cookies(cookie_jar)\n\n            _digest_auth = self.build_digest_header(\n                cast(str, prep.method), cast(str, prep.url)\n            )\n            if _digest_auth:\n                prep.headers[\"Authorization\"] = _digest_auth\n            _r = r.connection.send(prep, **kwargs)\n"
+      },
+      "repro_script_path": "data/repros/repro_psf__requests.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-2 REPRODUCED] 401 Digest response returned Set-Cookie 'challenge_tok=xyz', but authenticated retry sent Cookie='session_id=abc' (new challenge cookie silently dropped)",
+      "fix_patch": "diff --git a/src/requests/auth.py b/src/requests/auth.py\nindex aff9b5ba..2c6917af 100644\n--- a/src/requests/auth.py\n+++ b/src/requests/auth.py\n@@ -302,6 +302,7 @@ class HTTPDigestAuth(AuthBase):\n             prep = r.request.copy()\n             cookie_jar = cast(\"CookieJar\", prep._cookies)\n             extract_cookies_to_jar(cookie_jar, r.request, r.raw)\n+            prep.headers.pop(\"Cookie\", None)\n             prep.prepare_cookies(cookie_jar)\n \n             _digest_auth = self.build_digest_header(\ndiff --git a/tests/certs/mtls/client/ca b/tests/certs/mtls/client/ca\ndeleted file mode 120000\nindex 85c8e8f2..00000000\n--- a/tests/certs/mtls/client/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../../expired/ca/\n\\ No newline at end of file\ndiff --git a/tests/certs/valid/ca b/tests/certs/valid/ca\ndeleted file mode 120000\nindex 46f26c39..00000000\n--- a/tests/certs/valid/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../expired/ca\n\\ No newline at end of file\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "get_auth_from_url discards username when password is omitted, breaking empty-password proxy auth",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit c97a530638bb (#3659) updated `HTTPAdapter.proxy_headers` in `src/requests/adapters.py` from `if username and password:` to `if username:` assuming `get_auth_from_url` returns `(username, '')` when password is missing, missing that `get_auth_from_url` in `src/requests/utils.py` calls `unquote(parsed.password)` on `None` when no colon is present (`http://user@proxy`) and resets auth to `('', '')`.",
+      "token_distance_bridged": 775937,
+      "origin_commit": {
+        "sha": "c97a530638bba86576f3e40b49cb0e061b790bdd",
+        "date": "2016-10-31",
+        "subject": "[httpAdapter] allow empty password in proxy credentials",
+        "tok_offset": 919334,
+        "excerpt": "-        if username and password:\n+        if username:\n             headers['Proxy-Authorization'] = _basic_auth_str(username,\n                                                              password)"
+      },
+      "live_bug": {
+        "file": "src/requests/utils.py",
+        "lines": "1070-1085",
+        "tok_offset": 143397,
+        "code_excerpt": "def get_auth_from_url(url: str) -> tuple[str, str]:\n    \"\"\"Given a url with authentication components, extract them into a tuple of\n    username,password.\n\n    :rtype: (str,str)\n    \"\"\"\n    parsed = urlparse(url)\n\n    try:\n        # except handles parsed.username/password being None\n        auth = (unquote(parsed.username), unquote(parsed.password))  # type: ignore[arg-type]\n    except (AttributeError, TypeError):\n        auth = (\"\", \"\")\n\n    return auth\n\n"
+      },
+      "repro_script_path": "data/repros/repro_psf__requests.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-3 REPRODUCED] get_auth_from_url('http://alice@proxy.example:8080')=('', '') and HTTPAdapter.proxy_headers()={} (vs with colon ('alice', '') -> {'Proxy-Authorization': 'Basic YWxpY2U6'})",
+      "fix_patch": "diff --git a/src/requests/utils.py b/src/requests/utils.py\nindex fff6edf4..64c1a645 100644\n--- a/src/requests/utils.py\n+++ b/src/requests/utils.py\n@@ -1076,8 +1076,13 @@ def get_auth_from_url(url: str) -> tuple[str, str]:\n     parsed = urlparse(url)\n \n     try:\n-        # except handles parsed.username/password being None\n-        auth = (unquote(parsed.username), unquote(parsed.password))  # type: ignore[arg-type]\n+        if parsed.username is None and parsed.password is None:\n+            auth = (\"\", \"\")\n+        else:\n+            auth = (\n+                unquote(parsed.username) if parsed.username is not None else \"\",\n+                unquote(parsed.password) if parsed.password is not None else \"\",\n+            )\n     except (AttributeError, TypeError):\n         auth = (\"\", \"\")\n \ndiff --git a/tests/certs/mtls/client/ca b/tests/certs/mtls/client/ca\ndeleted file mode 120000\nindex 85c8e8f2..00000000\n--- a/tests/certs/mtls/client/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../../expired/ca/\n\\ No newline at end of file\ndiff --git a/tests/certs/valid/ca b/tests/certs/valid/ca\ndeleted file mode 120000\nindex 46f26c39..00000000\n--- a/tests/certs/valid/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../expired/ca\n\\ No newline at end of file\n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "Session.merge_environment_settings mutates caller-supplied proxies dictionary in-place",
+      "severity": "medium",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 85400d8d6751 (#2817) copied `proxies` in `SessionRedirectMixin.rebuild_proxies` (`new_proxies = proxies.copy()`) when adding `no_proxy` support, but in `Session.merge_environment_settings` (different method hundreds of lines away in `src/requests/sessions.py`) called `proxies.setdefault(k, v)` directly on the caller's dictionary before `merge_setting()`.",
+      "token_distance_bridged": 726070,
+      "origin_commit": {
+        "sha": "85400d8d6751071ef78f042d1efa72bdcf76cc0e",
+        "date": "2016-09-06",
+        "subject": "Allow use of 'no_proxy' in the proxies argument",
+        "tok_offset": 855848,
+        "excerpt": "+            no_proxy = proxies.get('no_proxy') if proxies is not None else None\n+            env_proxies = get_environ_proxies(url, no_proxy=no_proxy)\n             for (k, v) in env_proxies.items():\n                 proxies.setdefault(k, v)"
+      },
+      "live_bug": {
+        "file": "src/requests/sessions.py",
+        "lines": "844-852",
+        "tok_offset": 129778,
+        "code_excerpt": "        # Gather clues from the surrounding environment.\n        if self.trust_env:\n            # Set environment's proxies.\n            no_proxy = proxies.get(\"no_proxy\") if proxies is not None else None\n            env_proxies = get_environ_proxies(url, no_proxy=no_proxy)\n            if proxies is not None:\n                for k, v in env_proxies.items():\n                    proxies.setdefault(k, v)\n\n"
+      },
+      "repro_script_path": "data/repros/repro_psf__requests.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-4 REPRODUCED] Session.merge_environment_settings mutated caller_proxies in-place to {'http': 'http://my-proxy:8080', 'https': 'http://env-leaked-proxy:3128'}",
+      "fix_patch": "diff --git a/src/requests/sessions.py b/src/requests/sessions.py\nindex d11355be..16fbe76b 100644\n--- a/src/requests/sessions.py\n+++ b/src/requests/sessions.py\n@@ -847,6 +847,7 @@ class Session(SessionRedirectMixin):\n             no_proxy = proxies.get(\"no_proxy\") if proxies is not None else None\n             env_proxies = get_environ_proxies(url, no_proxy=no_proxy)\n             if proxies is not None:\n+                proxies = proxies.copy()\n                 for k, v in env_proxies.items():\n                     proxies.setdefault(k, v)\n \ndiff --git a/tests/certs/mtls/client/ca b/tests/certs/mtls/client/ca\ndeleted file mode 120000\nindex 85c8e8f2..00000000\n--- a/tests/certs/mtls/client/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../../expired/ca/\n\\ No newline at end of file\ndiff --git a/tests/certs/valid/ca b/tests/certs/valid/ca\ndeleted file mode 120000\nindex 46f26c39..00000000\n--- a/tests/certs/valid/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../expired/ca\n\\ No newline at end of file\n"
+    },
+    {
+      "id": "BUG-5",
+      "title": "should_bypass_proxies ignores :port in no_proxy for IPv4 addresses and bracketed IPv6 literals",
+      "severity": "medium",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 2255c34a65b5 (2017-12-12) split `is_ipv4_address(hostname)` into its own branch checking only `hostname == proxy_ip`; when commit a4f9a5999bdb (#7427, 2026-05-11) ported `bpo-39057` host/port boundary matching, it updated only the `else:` hostname branch, leaving `127.0.0.1:8080` and bracketed `[::1]:8080` unmatched.",
+      "token_distance_bridged": 150114,
+      "origin_commit": {
+        "sha": "a4f9a5999bdb9bf2d6e7c8aa973b28cacb17134f",
+        "date": "2026-05-11",
+        "subject": "Port bpo-39057 to Requests (#7427)",
+        "tok_offset": 291263,
+        "excerpt": "             for host in no_proxy_hosts:\n+                host = host.lstrip(\".\")\n+                if hostname == host or host_with_port == host:\n+                    return True\n+                host = \".\" + host\n                 if hostname.endswith(host) or host_with_port.endswith(host):\n                     return True"
+      },
+      "live_bug": {
+        "file": "src/requests/utils.py",
+        "lines": "834-860",
+        "tok_offset": 141149,
+        "code_excerpt": "    if no_proxy:\n        # We need to check whether we match here. We need to see if we match\n        # the end of the hostname, both with and without the port.\n        no_proxy_hosts = (host for host in no_proxy.replace(\" \", \"\").split(\",\") if host)\n\n        if is_ipv4_address(hostname):\n            for proxy_ip in no_proxy_hosts:\n                if is_valid_cidr(proxy_ip):\n                    if address_in_network(hostname, proxy_ip):\n                        return True\n                elif hostname == proxy_ip:\n                    # If no_proxy ip was defined in plain IP notation instead of cidr notation &\n                    # matches the IP of the index\n                    return True\n        else:\n            host_with_port = hostname\n            if parsed.port:\n                host_with_port += f\":{parsed.port}\"\n\n            for host in no_proxy_hosts:\n                host = host.lstrip(\".\")\n                if hostname == host or host_with_port == host:\n                    return True\n                host = \".\" + host\n                if hostname.endswith(host) or host_with_port.endswith(host):\n                    return True\n\n"
+      },
+      "repro_script_path": "data/repros/repro_psf__requests.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-5 REPRODUCED] should_bypass_proxies('http://127.0.0.1:8080/api', '127.0.0.1:8080')=False (vs localhost:8080 -> True); bracketed IPv6 '[::1]:8080' -> False",
+      "fix_patch": "diff --git a/src/requests/utils.py b/src/requests/utils.py\nindex fff6edf4..bbc2fa7b 100644\n--- a/src/requests/utils.py\n+++ b/src/requests/utils.py\n@@ -835,24 +835,32 @@ def should_bypass_proxies(url: str, no_proxy: str | None) -> bool:\n         # We need to check whether we match here. We need to see if we match\n         # the end of the hostname, both with and without the port.\n         no_proxy_hosts = (host for host in no_proxy.replace(\" \", \"\").split(\",\") if host)\n+        host_with_port = hostname\n+        if parsed.port:\n+            host_with_port += f\":{parsed.port}\"\n \n         if is_ipv4_address(hostname):\n             for proxy_ip in no_proxy_hosts:\n                 if is_valid_cidr(proxy_ip):\n                     if address_in_network(hostname, proxy_ip):\n                         return True\n-                elif hostname == proxy_ip:\n+                elif hostname == proxy_ip or host_with_port == proxy_ip:\n                     # If no_proxy ip was defined in plain IP notation instead of cidr notation &\n                     # matches the IP of the index\n                     return True\n         else:\n-            host_with_port = hostname\n-            if parsed.port:\n-                host_with_port += f\":{parsed.port}\"\n-\n+            bracketed_host = f\"[{hostname}]\" if \":\" in hostname else hostname\n+            bracketed_with_port = (\n+                f\"{bracketed_host}:{parsed.port}\" if parsed.port else bracketed_host\n+            )\n             for host in no_proxy_hosts:\n                 host = host.lstrip(\".\")\n-                if hostname == host or host_with_port == host:\n+                if (\n+                    hostname == host\n+                    or host_with_port == host\n+                    or bracketed_host == host\n+                    or bracketed_with_port == host\n+                ):\n                     return True\n                 host = \".\" + host\n                 if hostname.endswith(host) or host_with_port.endswith(host):\ndiff --git a/tests/certs/mtls/client/ca b/tests/certs/mtls/client/ca\ndeleted file mode 120000\nindex 85c8e8f2..00000000\n--- a/tests/certs/mtls/client/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../../expired/ca/\n\\ No newline at end of file\ndiff --git a/tests/certs/valid/ca b/tests/certs/valid/ca\ndeleted file mode 120000\nindex 46f26c39..00000000\n--- a/tests/certs/valid/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../expired/ca\n\\ No newline at end of file\n"
+    },
+    {
+      "id": "BUG-6",
+      "title": "PreparedRequest.copy() aliases mutable hooks dict reference across copies",
+      "severity": "medium",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit 40402cd0dd04 (2016-10-27) updated `PreparedRequest.copy()` in `src/requests/models.py` to clone redirect state alongside `headers.copy()` and `_copy_cookie_jar(self._cookies)`, yet retained `p.hooks = self.hooks` as a direct reference so `register_hook()` on any copy mutates the original `PreparedRequest.hooks`.",
+      "token_distance_bridged": 805573,
+      "origin_commit": {
+        "sha": "40402cd0dd044b640b984d25233e1095fae9ec16",
+        "date": "2016-10-27",
+        "subject": "adding rewind for re-POST bodies",
+        "tok_offset": 917633,
+        "excerpt": "         p._cookies = _copy_cookie_jar(self._cookies)\n         p.body = self.body\n         p.hooks = self.hooks\n+        p._body_position = self._body_position"
+      },
+      "live_bug": {
+        "file": "src/requests/models.py",
+        "lines": "456-465",
+        "tok_offset": 112060,
+        "code_excerpt": "    def copy(self) -> PreparedRequest:\n        p = PreparedRequest()\n        p.method = self.method\n        p.url = self.url\n        p.headers = self.headers.copy() if self.headers is not None else None  # type: ignore[assignment]\n        p._cookies = _copy_cookie_jar(self._cookies)\n        p.body = self.body\n        p.hooks = self.hooks\n        p._body_position = self._body_position\n        return p\n"
+      },
+      "repro_script_path": "data/repros/repro_psf__requests.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-6 REPRODUCED] PreparedRequest.copy() aliased hooks dict (copied.hooks is orig.hooks=True); registering hook on copy mutated orig.hooks['response'] to len=1",
+      "fix_patch": "diff --git a/src/requests/models.py b/src/requests/models.py\nindex 17b39cd1..e36a7028 100644\n--- a/src/requests/models.py\n+++ b/src/requests/models.py\n@@ -460,7 +460,7 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):\n         p.headers = self.headers.copy() if self.headers is not None else None  # type: ignore[assignment]\n         p._cookies = _copy_cookie_jar(self._cookies)\n         p.body = self.body\n-        p.hooks = self.hooks\n+        p.hooks = {event: list(cbs) for event, cbs in self.hooks.items()}\n         p._body_position = self._body_position\n         return p\n \ndiff --git a/tests/certs/mtls/client/ca b/tests/certs/mtls/client/ca\ndeleted file mode 120000\nindex 85c8e8f2..00000000\n--- a/tests/certs/mtls/client/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../../expired/ca/\n\\ No newline at end of file\ndiff --git a/tests/certs/valid/ca b/tests/certs/valid/ca\ndeleted file mode 120000\nindex 46f26c39..00000000\n--- a/tests/certs/valid/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../expired/ca\n\\ No newline at end of file\n"
+    },
+    {
+      "id": "BUG-7",
+      "title": "PreparedRequest.prepare_body omits _body_position for non-iterable read()-only proxies, breaking 307 redirects",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 6f66281a1d63 (#7505, 2026-06-09) updated `prepare_body`'s non-iterable `else:` branch in `src/requests/models.py` to handle `_t.has_read(data)` proxy wrappers lacking `__iter__`, overlooking that `_body_position = body.tell()` is only recorded in the `if is_iterable:` branch, so `Session.resolve_redirects` skips `rewind_body()` on 307/308 redirects.",
+      "token_distance_bridged": 164921,
+      "origin_commit": {
+        "sha": "6f66281a1d6326b1b9c4ac09ca30de0fc4e6ef43",
+        "date": "2026-06-09",
+        "subject": "Add hasattr checks for remaining protocol isinstance checks (#7505)",
+        "tok_offset": 278867,
+        "excerpt": "-                    if isinstance(data, basestring) or isinstance(data, _SupportsRead):\n+                    if isinstance(data, basestring) or _t.has_read(data):\n                         content_type = None"
+      },
+      "live_bug": {
+        "file": "src/requests/models.py",
+        "lines": "631-651",
+        "tok_offset": 113946,
+        "code_excerpt": "        else:\n            # After is_stream filtering, remaining data is raw (not streamed)\n            raw_data = cast(\"_t.RawDataType | None\", data)\n\n            # Multi-part file uploads.\n            if files:\n                (body, content_type) = self._encode_files(files, raw_data)\n            else:\n                if raw_data:\n                    body = self._encode_params(raw_data)\n                    if isinstance(data, basestring) or _t.has_read(data):\n                        content_type = None\n                    else:\n                        content_type = \"application/x-www-form-urlencoded\"\n\n            self.prepare_content_length(body)\n\n            # Add content-type if it wasn't explicitly provided.\n            if content_type and (\"content-type\" not in self.headers):\n                self.headers[\"Content-Type\"] = content_type\n\n"
+      },
+      "repro_script_path": "data/repros/repro_psf__requests.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-7 REPRODUCED] ReadOnlyProxy POST prepared _body_position=None; 307 redirect sent 0 bytes (b'') with Content-Length='13'",
+      "fix_patch": "diff --git a/src/requests/models.py b/src/requests/models.py\nindex 17b39cd1..291afb8c 100644\n--- a/src/requests/models.py\n+++ b/src/requests/models.py\n@@ -643,6 +643,12 @@ class PreparedRequest(RequestEncodingMixin, RequestHooksMixin):\n                     else:\n                         content_type = \"application/x-www-form-urlencoded\"\n \n+            if _t.has_read(body) and getattr(body, \"tell\", None) is not None:\n+                try:\n+                    self._body_position = body.tell()  # type: ignore[union-attr]\n+                except OSError:\n+                    self._body_position = object()\n+\n             self.prepare_content_length(body)\n \n             # Add content-type if it wasn't explicitly provided.\ndiff --git a/tests/certs/mtls/client/ca b/tests/certs/mtls/client/ca\ndeleted file mode 120000\nindex 85c8e8f2..00000000\n--- a/tests/certs/mtls/client/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../../expired/ca/\n\\ No newline at end of file\ndiff --git a/tests/certs/valid/ca b/tests/certs/valid/ca\ndeleted file mode 120000\nindex 46f26c39..00000000\n--- a/tests/certs/valid/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../expired/ca\n\\ No newline at end of file\n"
+    },
+    {
+      "id": "BUG-8",
+      "title": "Response.content discards stream read exceptions and silently returns b'' on second access",
+      "severity": "medium",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Commit b15056d1d3c4 (2020-02-18) reverted #4965's `_error` tracking in `src/requests/models.py`, leaving `_content` and `_content_consumed` as `False` after `ChunkedEncodingError`/`ContentDecodingError`/`ConnectionError`; a second `r.content` access re-iterates the exhausted `raw` stream and silently returns `b''`.",
+      "token_distance_bridged": 385164,
+      "origin_commit": {
+        "sha": "b15056d1d3c4ca3546c88b9fe390f0721b198c2e",
+        "date": "2020-02-18",
+        "subject": "Revert \"#4965 fix: Accessing response.content twice removes forgets read error.\"",
+        "tok_offset": 503620,
+        "excerpt": "Subject: Revert \"#4965 fix: Accessing response.content twice removes forgets read error.\"\nAuthor: Nate Prewitt"
+      },
+      "live_bug": {
+        "file": "src/requests/models.py",
+        "lines": "1034-1052",
+        "tok_offset": 118456,
+        "code_excerpt": "    @property\n    def content(self) -> bytes:\n        \"\"\"Content of the response, in bytes.\"\"\"\n\n        if self._content is False:\n            # Read the contents.\n            if self._content_consumed:\n                raise RuntimeError(\"The content for this response was already consumed\")\n\n            if self.status_code == 0 or self.raw is None:\n                self._content = None\n            else:\n                self._content = b\"\".join(self.iter_content(CONTENT_CHUNK_SIZE)) or b\"\"\n\n        self._content_consumed = True\n        # don't need to release the connection; that's been handled by urllib3\n        # since we exhausted the data.\n        return self._content  # type: ignore[return-value]\n\n"
+      },
+      "repro_script_path": "data/repros/repro_psf__requests.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-8 REPRODUCED] First r.content raised ChunkedEncodingError(Connection broken: IncompleteRead(5 bytes expected)), but second r.content silently succeeded returning b''",
+      "fix_patch": "diff --git a/src/requests/models.py b/src/requests/models.py\nindex 17b39cd1..f3c2f70d 100644\n--- a/src/requests/models.py\n+++ b/src/requests/models.py\n@@ -766,6 +766,7 @@ class Response:\n         self._content = False\n         self._content_consumed = False\n         self._next = None\n+        self._error: Exception | None = None\n \n         #: Integer Code of responded HTTP Status, e.g. 404 or 200.\n         self.status_code = None  # type: ignore[assignment]\n@@ -830,6 +831,7 @@ class Response:\n         # pickled objects do not have .raw\n         setattr(self, \"_content_consumed\", True)\n         setattr(self, \"raw\", None)\n+        setattr(self, \"_error\", None)\n \n     def __repr__(self) -> str:\n         return f\"<Response [{self.status_code}]>\"\n@@ -938,13 +940,17 @@ class Response:\n                 try:\n                     yield from self.raw.stream(chunk_size, decode_content=True)\n                 except ProtocolError as e:\n-                    raise ChunkedEncodingError(e)\n+                    self._error = ChunkedEncodingError(e)\n+                    raise self._error\n                 except DecodeError as e:\n-                    raise ContentDecodingError(e)\n+                    self._error = ContentDecodingError(e)\n+                    raise self._error\n                 except ReadTimeoutError as e:\n-                    raise ConnectionError(e)\n+                    self._error = ConnectionError(e)\n+                    raise self._error\n                 except SSLError as e:\n-                    raise RequestsSSLError(e)\n+                    self._error = RequestsSSLError(e)\n+                    raise self._error\n             else:\n                 # Standard file-like object.\n                 while True:\n@@ -955,6 +961,9 @@ class Response:\n \n             self._content_consumed = True\n \n+        if getattr(self, \"_error\", None) is not None:\n+            raise self._error\n+\n         if self._content_consumed and isinstance(self._content, bool):\n             raise StreamConsumedError()\n         elif chunk_size is not None and not isinstance(\n@@ -1035,6 +1044,9 @@ class Response:\n     def content(self) -> bytes:\n         \"\"\"Content of the response, in bytes.\"\"\"\n \n+        if getattr(self, \"_error\", None) is not None:\n+            raise self._error\n+\n         if self._content is False:\n             # Read the contents.\n             if self._content_consumed:\ndiff --git a/tests/certs/mtls/client/ca b/tests/certs/mtls/client/ca\ndeleted file mode 120000\nindex 85c8e8f2..00000000\n--- a/tests/certs/mtls/client/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../../expired/ca/\n\\ No newline at end of file\ndiff --git a/tests/certs/valid/ca b/tests/certs/valid/ca\ndeleted file mode 120000\nindex 46f26c39..00000000\n--- a/tests/certs/valid/ca\n+++ /dev/null\n@@ -1 +0,0 @@\n-../expired/ca\n\\ No newline at end of file\n"
+    }
+  ]
+}

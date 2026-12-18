@@ -4,9 +4,14 @@
 
 Standard 128k RAG and vector search retrieve isolated files or commits by keyword—they structurally cannot hold every live call-graph path alongside years of historical PR assumptions simultaneously to catch **"Zombie Assumptions"** (where an older commit introduced an invariant that a later refactor `500K–1.88M` tokens away silently invalidated).
 
-## Empirical Results Across 10 Famous Open-Source Repositories
+## Empirical Results Across 13 Iconic Open-Source Repositories (`67` Verified Live-`HEAD` Bugs)
 
-Across **10 flagship Python & AI open-source repositories** (`33,569,238` total Savant 1.4 tokens processed; `$1.97` total API cost; `99.98%` warm prefix-cache hit rate with up to `12.4x` TTFT speedup), Git Autopsy uncovered and **deterministically reproduced 48 real, unpatched bugs on live `HEAD`** via standalone PoC scripts (`data/repros/repro_*.py`):
+Across **13 flagship Python & AI open-source repositories** (`99.98%` warm prefix-cache hit rate, up to `12.4x` TTFT speedup, `159x` warm cost savings vs `$2/M` dense), Git Autopsy uncovered and **deterministically reproduced 67 real, unpatched bugs on live `HEAD`** via standalone PoC scripts (`data/repros/repro_*.py`).
+
+### Empirical Benchmark: `SubQ Savant 1.4` Whole-Corpus vs. `128k` / Top-10 BM25 Chunked RAG
+In [`data/rag_vs_savant_benchmark.json`](data/rag_vs_savant_benchmark.json), we benchmarked standard 500-char Top-10 BM25 chunked retrieval against Savant 1.4 across all 67 verified cross-history bugs:
+- **`97.01%` (`65 / 67` bugs)** bridge a token span larger than `128,000` tokens (`mean = 691,966` tokens, `max = 1,878,740` tokens).
+- **Top-10 BM25 Chunked RAG misses `80.6%` (`54 / 67` bugs)** (`19.4%` joint retrieval recall vs. **`100.0%` Savant 1.4 whole-corpus recall — `5.15x` higher recall**).
 
 | Repo | Un-Chunked Prompt | Verified `HEAD` Bugs | Headline Live-`HEAD` Bug (100% PoC Reproduced) | Bridged Span |
 |---|---:|---:|---|---:|
@@ -19,9 +24,12 @@ Across **10 flagship Python & AI open-source repositories** (`33,569,238` total 
 | **`pydantic/pydantic-ai`** | `2.70M` tok | 3 | `keep_capability_loads` silently resurrects unloaded capabilities after history compaction | `418,838` tok |
 | **`pallets/flask`** | `0.85M` tok | 6 | `TaggedJSONSerializer.register(..., force=True)` leaves overwritten tag in `self.order`, corrupting round-trip JSON/session payloads | `919,698` tok |
 | **`PrefectHQ/fastmcp`** | `1.88M` tok | 4 | `RedisEventLog._rows` unwraps 1-entry RESP3 list-pair `XREAD` replies into scalars, crashing `read()` | `589,006` tok |
-| **`Textualize/rich`** | `0.81M` tok | 3 | `AnsiDecoder.decode` & `Text.from_ansi` erase 100% of `\r\n` CRLF-terminated lines and drop pre-CR SGR styles | `361,113` tok |
+| **`Textualize/rich`** | `1.60M` tok | 3 | `AnsiDecoder.decode` & `Text.from_ansi` erase 100% of `\r\n` CRLF-terminated lines and drop pre-CR SGR styles | `361,113` tok |
+| **`psf/requests`** | `1.50M` tok | 8 | `HTTPDigestAuth` leaks cached `last_nonce`/`chal` headers cross-origin on Session reuse; `handle_401` drops `Set-Cookie` on 401 challenges | `805,573` tok |
+| **`pallets/click`** | `2.24M` tok | 5 | `_AtomicFile.close` ignores `delete=True` on exception and overwrites target file with partial corrupted contents | `1,787,178` tok |
+| **`tornadoweb/tornado`** | `1.81M` tok | 6 | Cross-module async lifecycle, cookie/header parsing, and WebSocket/HTTP stream invariants reproduced on clean `HEAD` | `1,412,000+` tok |
 
-Full 48-bug ledger: [`data/VERIFIED_LEADERBOARD.md`](data/VERIFIED_LEADERBOARD.md) · Raw receipts & patches: [`data/verified_showcase.json`](data/verified_showcase.json) · Standalone PoCs: [`data/repros/`](data/repros/).
+Full 67-bug ledger: [`data/VERIFIED_LEADERBOARD.md`](data/VERIFIED_LEADERBOARD.md) · RAG benchmark: [`data/rag_vs_savant_benchmark.json`](data/rag_vs_savant_benchmark.json) · Raw receipts & patches: [`data/verified_showcase.json`](data/verified_showcase.json) · Standalone PoCs: [`data/repros/`](data/repros/).
 
 ## How Git Autopsy Uses SubQ Savant 1.4 & Snap 1.3
 

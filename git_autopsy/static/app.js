@@ -315,7 +315,7 @@
     const wm = totals.savant_warm_prefix_cached_totals || {};
 
     const kpiHtml = `
-      <div class="kpi-cell"><div class="kpi-lbl">VERIFIED LIVE-HEAD BUGS</div><div class="kpi-num rose">48 / 10 REPOS</div><div class="kpi-sub">100% reproduced via standalone PoCs</div></div>
+      <div class="kpi-cell"><div class="kpi-lbl">VERIFIED LIVE-HEAD BUGS</div><div class="kpi-num rose">${lb.length} / ${state.findings.length} REPOS</div><div class="kpi-sub">80.6% missed by top-10 BM25 RAG</div></div>
       <div class="kpi-cell"><div class="kpi-lbl">SAVANT 1.4 TOKENS PROCESSED</div><div class="kpi-num emerald">${fmtTokM(comb.total_prompt_tokens_processed)} tok</div><div class="kpi-sub">Max single repo: 2.91M tokens</div></div>
       <div class="kpi-cell"><div class="kpi-lbl">PREFIX CACHE HIT RATE</div><div class="kpi-num emerald">${Number(wm.aggregate_cache_hit_pct || 99.98).toFixed(2)}%</div><div class="kpi-sub">Peak ${Number(wm.peak_ttft_speedup_x || 12.4).toFixed(1)}x TTFT speedup</div></div>
       <div class="kpi-cell"><div class="kpi-lbl">TOTAL BENCHMARK API COST</div><div class="kpi-num">$${Number(comb.total_subq_cost_usd || 1.97).toFixed(2)}</div><div class="kpi-sub">vs $${Number(comb.total_dense_baseline_cost_usd || 67.14).toFixed(2)} dense (159x warm savings)</div></div>`;

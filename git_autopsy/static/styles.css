@@ -87,7 +87,7 @@ body {
 .btn-ghost:hover, .btn-ghost.active { border-color: var(--emerald); color: var(--emerald); }
 
 .repo-rail-wrap { background: #0c0d11; border-bottom: 1px solid var(--border); padding: 8px 20px; }
-.repo-rail { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 7px; max-width: 1920px; margin: 0 auto; }
+.repo-rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; max-width: 1920px; margin: 0 auto; }
 .repo-btn {
   background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px;
   padding: 7px 9px; text-align: left; cursor: pointer; transition: all 0.14s ease;

@@ -1,0 +1,199 @@
+{
+  "slug": "tornadoweb__tornado",
+  "repo": "tornadoweb/tornado",
+  "repo_url": "https://github.com/tornadoweb/tornado",
+  "head_sha": "e8e2eaef523451239194fc81f9353d37395d0e41",
+  "prompt_cache_key": "git-autopsy-v1-tornadoweb__tornado-e8e2eaef5234-b00334a78703b06d62bfea1e",
+  "pack_stats": {
+    "prompt_tokens": 1636496,
+    "head_files": 347,
+    "commits_packed": 712,
+    "chars": 6545987
+  },
+  "telemetry_cold": {
+    "prompt_tokens": 1805923,
+    "cached_tokens": 0,
+    "uncached_tokens": 1805923,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 0.0,
+    "ttft_ms": 189913.2,
+    "total_ms": 189914.5,
+    "subq_cost_usd": 0.188784,
+    "dense_cost_usd": 3.611846
+  },
+  "telemetry_warm": {
+    "prompt_tokens": 1805656,
+    "cached_tokens": 1805440,
+    "uncached_tokens": 216,
+    "completion_tokens": 16384,
+    "reasoning_tokens": 16384,
+    "cache_hit_pct": 99.99,
+    "ttft_ms": 138988.8,
+    "total_ms": 138989.2,
+    "subq_cost_usd": 0.026268,
+    "dense_cost_usd": 3.611312
+  },
+  "snap_triage": {
+    "zombie_assumption_risk": 0.4401,
+    "state_corruption_risk": 0.4493,
+    "auth_or_validation_bypass_risk": 0.7515,
+    "race_or_lifecycle_risk": 0.8115,
+    "http1_httpserver_parsing_risk": 0.4956,
+    "iostream_ssl_lifecycle_risk": 0.5344,
+    "web_routing_xsrf_cookie_risk": 0.727,
+    "httpclient_websocket_async_risk": 0.6549
+  },
+  "verified_bugs": [
+    {
+      "id": "BUG-1",
+      "title": "GZipContentEncoding emits gzip header bytes on 204/304 flush() and crashes HTTP1Connection with HTTPOutputError",
+      "severity": "high",
+      "category": "http1_httpserver_parsing",
+      "why_rag_missed_it": "Commit 06f8b09383 tightened `tornado/http1connection.py` to set `_expected_content_remaining = 0` via `_response_has_no_body(code)` for `1xx`/`204`/`304`, while `RequestHandler.finish()` in `tornado/web.py` avoids gzipping by running `_clear_representation_headers()` before `flush(include_footers=True)`; calling `flush()` directly on `204`/`304` hits `GZipContentEncoding.transform_first_chunk` with default `Content-Type: text/html` and emits 10 gzip header bytes that trip `_format_chunk`.",
+      "token_distance_bridged": 575324,
+      "origin_commit": {
+        "sha": "06f8b09383085b8aa73f1c26c2037358889d59ae",
+        "date": "2026-12-03",
+        "subject": "http1connection,simple_httpclient: Frame request bodies by body, not method",
+        "tok_offset": 896291,
+        "excerpt": "+def _response_has_no_body(code: int) -> bool:\n+    \"\"\"Returns true if a response with this status code never has a body.\n+\n+    See RFC 9112 section 6.3, rule 1 (responses to HEAD are the other case).\n+    \"\"\"\n+    return code in (204, 304) or 100 <= code < 200"
+      },
+      "live_bug": {
+        "file": "tornado/web.py",
+        "lines": "3919-3948",
+        "tok_offset": 320967,
+        "code_excerpt": "    def transform_first_chunk(\n        self,\n        status_code: int,\n        headers: httputil.HTTPHeaders,\n        chunk: bytes,\n        finishing: bool,\n    ) -> tuple[int, httputil.HTTPHeaders, bytes]:\n        # TODO: can/should this type be inherited from the superclass?\n        ctype = headers.get(\"Content-Type\", \"\")\n        compressible = self._compressible_type(ctype)\n        # Only a type that may be compressed depends on Accept-Encoding.\n        if compressible:\n            if \"Vary\" in headers:\n                headers[\"Vary\"] += \", Accept-Encoding\"\n            else:\n                headers[\"Vary\"] = \"Accept-Encoding\"\n        if self._gzipping:\n            self._gzipping = (\n                compressible\n                and (not finishing or len(chunk) >= self.MIN_LENGTH)\n                and (\"Content-Encoding\" not in headers)\n            )\n        if self._gzipping:\n            headers[\"Content-Encoding\"] = \"gzip\"\n            self._gzip_value = BytesIO()\n            self._gzip_file = gzip.GzipFile(\n                mode=\"w\", fileobj=self._gzip_value, compresslevel=self.GZIP_LEVEL\n            )\n            chunk = self.transform_chunk(chunk, finishing)\n            if \"Content-Length\" in headers:\n"
+      },
+      "repro_script_path": "data/repros/repro_tornadoweb__tornado.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-1 REPRODUCED] Application(compress_response=True) 204+flush() and 304+flush() both raised HTTPOutputError('Tried to write more data than Content-Length') -> client HTTPStreamClosedError/HTTPStreamClosedError",
+      "fix_patch": "diff --git a/tornado/web.py b/tornado/web.py\nindex ab2ad3e2..7d2da09e 100644\n--- a/tornado/web.py\n+++ b/tornado/web.py\n@@ -1241,6 +1241,12 @@ class RequestHandler:\n         chunk = b\"\".join(self._write_buffer)\n         self._write_buffer = []\n         if not self._headers_written:\n+            if self._should_not_send_content(self._status_code):\n+                if chunk:\n+                    raise RuntimeError(\n+                        f\"Cannot send body with status code HTTP{self._status_code}\"\n+                    )\n+                self._clear_representation_headers()\n             self._headers_written = True\n             for transform in self._transforms:\n                 assert chunk is not None\n@@ -3923,6 +3929,9 @@ class GZipContentEncoding(OutputTransform):\n         chunk: bytes,\n         finishing: bool,\n     ) -> tuple[int, httputil.HTTPHeaders, bytes]:\n+        if status_code in (204, 304) or 100 <= status_code < 200:\n+            self._gzipping = False\n+            return status_code, headers, chunk\n         # TODO: can/should this type be inherited from the superclass?\n         ctype = headers.get(\"Content-Type\", \"\")\n         compressible = self._compressible_type(ctype)\n"
+    },
+    {
+      "id": "BUG-2",
+      "title": "StaticFileHandler.should_return_304 crashes (500) and _if_range_matches silently fails when get_modified_time() returns naive datetime",
+      "severity": "high",
+      "category": "zombie_assumption",
+      "why_rag_missed_it": "Commit 4d4d80c1d0 in 2023 switched `StaticFileHandler.get_modified_time()` and `should_return_304()`'s parsed `If-Modified-Since` to aware `datetime.UTC` while preserving the docstring promise that subclasses may return naive datetimes, and commit 4ae8790bb6 (2026-10-25) copied the same unnormalized comparison into `_if_range_matches()`.",
+      "token_distance_bridged": 1243886,
+      "origin_commit": {
+        "sha": "4d4d80c1d076dcb4e051c969ae4b66557d3856b8",
+        "date": "2023-06-08",
+        "subject": "*: Adapt to deprecation of datetime utc methods",
+        "tok_offset": 1557504,
+        "excerpt": "+            if_since = email.utils.parsedate_to_datetime(ims_value)\n+            if if_since.tzinfo is None:\n+                if_since = if_since.replace(tzinfo=datetime.timezone.utc)"
+      },
+      "live_bug": {
+        "file": "tornado/web.py",
+        "lines": "3311-3340",
+        "tok_offset": 313618,
+        "code_excerpt": "            try:\n                if_since = email.utils.parsedate_to_datetime(ims_value)\n            except Exception:\n                return False\n            if if_since.tzinfo is None:\n                if_since = if_since.replace(tzinfo=datetime.UTC)\n            if if_since >= self.modified:\n                return True\n\n        return False\n\n    def _if_range_matches(self) -> bool:\n        \"\"\"Returns False if an If-Range header does not match the current file.\n\n        If-Range holds either an entity tag, which must match the ETag with\n        the strong comparison, or a date, which must match Last-Modified exactly.\n        \"\"\"\n        if_range = self.request.headers.get(\"If-Range\")\n        if if_range is None:\n            return True\n        if if_range.startswith(('\"', \"W/\")):\n            etag = self._headers.get(\"Etag\")\n            return not if_range.startswith(\"W/\") and if_range == etag\n        try:\n            date = email.utils.parsedate_to_datetime(if_range)\n        except Exception:\n            return False\n        if date.tzinfo is None:\n            date = date.replace(tzinfo=datetime.UTC)\n        return self.modified is not None and date == self.modified\n"
+      },
+      "repro_script_path": "data/repros/repro_tornadoweb__tornado.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-2 REPRODUCED] Naive StaticFileHandler.get_modified_time() returned HTTP 500 on If-Modified-Since='Mon, 01 Jun 2026 12:00:00 GMT' and downgraded Range+If-Range to HTTP 200 (len=10) instead of 206",
+      "fix_patch": "diff --git a/tornado/web.py b/tornado/web.py\nindex ab2ad3e2..f7bdc94a 100644\n--- a/tornado/web.py\n+++ b/tornado/web.py\n@@ -3314,7 +3314,12 @@ class StaticFileHandler(RequestHandler):\n                 return False\n             if if_since.tzinfo is None:\n                 if_since = if_since.replace(tzinfo=datetime.UTC)\n-            if if_since >= self.modified:\n+            modified = (\n+                self.modified.replace(tzinfo=datetime.UTC)\n+                if self.modified.tzinfo is None\n+                else self.modified\n+            )\n+            if if_since >= modified:\n                 return True\n \n         return False\n@@ -3331,13 +3336,20 @@ class StaticFileHandler(RequestHandler):\n         if if_range.startswith(('\"', \"W/\")):\n             etag = self._headers.get(\"Etag\")\n             return not if_range.startswith(\"W/\") and if_range == etag\n+        if self.modified is None:\n+            return False\n         try:\n             date = email.utils.parsedate_to_datetime(if_range)\n         except Exception:\n             return False\n         if date.tzinfo is None:\n             date = date.replace(tzinfo=datetime.UTC)\n-        return self.modified is not None and date == self.modified\n+        modified = (\n+            self.modified.replace(tzinfo=datetime.UTC)\n+            if self.modified.tzinfo is None\n+            else self.modified\n+        )\n+        return date == modified\n \n     @classmethod\n     def get_absolute_path(cls, root: str, path: str) -> str:\n"
+    },
+    {
+      "id": "BUG-3",
+      "title": "WebSocketProtocol13._create_compressors accepts valueless server_max_window_bits / client_max_window_bits in violation of RFC 7692",
+      "severity": "medium",
+      "category": "auth_or_validation_bypass",
+      "why_rag_missed_it": "Commit 467891981e in `tornado/httputil.py` restored valueless extension parameters as `None` in `_parse_header()`, and commit 9ab2b4ea00 in `tornado/websocket.py` guarded parameter validation with `if value is not None`, letting valueless `server_max_window_bits` pass validation and get echoed on the server and valueless `client_max_window_bits`/`server_max_window_bits` pass on the client.",
+      "token_distance_bridged": 583060,
+      "origin_commit": {
+        "sha": "9ab2b4ea00e6d2a4ad2b5e58661e1a2e64eef123",
+        "date": "2026-11-25",
+        "subject": "websocket: Decline permessage-deflate offers with invalid values",
+        "tok_offset": 922718,
+        "excerpt": "+            if value is not None and (\n+                key.endswith(\"_no_context_takeover\")\n+                or not (value.isascii() and value.isdigit())\n+            ):"
+      },
+      "live_bug": {
+        "file": "tornado/websocket.py",
+        "lines": "1099-1113",
+        "tok_offset": 339658,
+        "code_excerpt": "        for key, value in agreed_parameters.items():\n            if key not in allowed_keys:\n                raise ValueError(\"unsupported compression parameter %r\" % key)\n            # RFC 7692 section 7.1: the no_context_takeover parameters have\n            # no value, and the max_window_bits values are decimal integers.\n            # Checking this also keeps invalid values from being echoed in\n            # the response header.\n            if value is not None and (\n                key.endswith(\"_no_context_takeover\")\n                or not (value.isascii() and value.isdigit())\n            ):\n                raise ValueError(\n                    \"invalid value for compression parameter %r: %r\" % (key, value)\n                )\n        other_side = \"client\" if (side == \"server\") else \"server\"\n"
+      },
+      "repro_script_path": "data/repros/repro_tornadoweb__tornado.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-3 REPRODUCED] Server accepted & echoed invalid 'Sec-Websocket-Extensions: permessage-deflate; server_max_window_bits'; WebSocketClientConnection accepted valueless server response 'Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits' instead of raising WebSocketError",
+      "fix_patch": "diff --git a/tornado/websocket.py b/tornado/websocket.py\nindex 4ab7aa00..ee6a6b51 100644\n--- a/tornado/websocket.py\n+++ b/tornado/websocket.py\n@@ -1100,13 +1100,19 @@ class WebSocketProtocol13(WebSocketProtocol):\n             if key not in allowed_keys:\n                 raise ValueError(\"unsupported compression parameter %r\" % key)\n             # RFC 7692 section 7.1: the no_context_takeover parameters have\n-            # no value, and the max_window_bits values are decimal integers.\n-            # Checking this also keeps invalid values from being echoed in\n-            # the response header.\n-            if value is not None and (\n-                key.endswith(\"_no_context_takeover\")\n-                or not (value.isascii() and value.isdigit())\n-            ):\n+            # no value, and the max_window_bits values are decimal integers\n+            # (only client_max_window_bits in a client offer may be valueless).\n+            if key.endswith(\"_no_context_takeover\"):\n+                if value is not None:\n+                    raise ValueError(\n+                        \"invalid value for compression parameter %r: %r\" % (key, value)\n+                    )\n+            elif value is None:\n+                if side != \"server\" or key != \"client_max_window_bits\":\n+                    raise ValueError(\n+                        \"missing value for compression parameter %r\" % (key,)\n+                    )\n+            elif not (value.isascii() and value.isdigit()):\n                 raise ValueError(\n                     \"invalid value for compression parameter %r: %r\" % (key, value)\n                 )\n"
+    },
+    {
+      "id": "BUG-4",
+      "title": "WebSocketClientConnection.ping() leaks raw StreamClosedError instead of WebSocketClosedError after peer close",
+      "severity": "medium",
+      "category": "race_or_lifecycle",
+      "why_rag_missed_it": "Commit 321a9cdcd8 added `WebSocketClientConnection.__del__` warning whenever `self.protocol is not None` so `on_connection_close()` leaves `self.protocol` populated on peer close; unlike `WebSocketHandler.ping()` (which checks `is_closing()`) and `write_message()` (hardened in 05aa54e347), `WebSocketClientConnection.ping()` only checked `self.protocol is None`.",
+      "token_distance_bridged": 1220933,
+      "origin_commit": {
+        "sha": "321a9cdcd8f42e54aacd3ec5e865c64cd3530179",
+        "date": "2023-05-07",
+        "subject": "websocket: Add warning if client connection isn't closed cleanly",
+        "tok_offset": 1568039,
+        "excerpt": "+    def __del__(self) -> None:\n+        if self.protocol is not None:\n+            warnings.warn(\"Unclosed WebSocketClientConnection\", ResourceWarning)"
+      },
+      "live_bug": {
+        "file": "tornado/websocket.py",
+        "lines": "1723-1741",
+        "tok_offset": 347106,
+        "code_excerpt": "    def ping(self, data: bytes = b\"\") -> None:\n        \"\"\"Send ping frame to the remote end.\n\n        The data argument allows a small amount of data (up to 125\n        bytes) to be sent as a part of the ping message. Note that not\n        all websocket implementations expose this data to\n        applications.\n\n        Consider using the ``ping_interval`` argument to\n        `websocket_connect` instead of sending pings manually.\n\n        .. versionadded:: 5.1\n\n        \"\"\"\n        data = utf8(data)\n        if self.protocol is None:\n            raise WebSocketClosedError()\n        self.protocol.write_ping(data)\n\n"
+      },
+      "repro_script_path": "data/repros/repro_tornadoweb__tornado.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-4 REPRODUCED] After peer close (code=1000), write_message() raised WebSocketClosedError, while ping() raised raw StreamClosedError because ws.protocol remained set without is_closing() guard",
+      "fix_patch": "diff --git a/tornado/websocket.py b/tornado/websocket.py\nindex 4ab7aa00..f9ca2c45 100644\n--- a/tornado/websocket.py\n+++ b/tornado/websocket.py\n@@ -1735,9 +1735,12 @@ class WebSocketClientConnection(simple_httpclient._HTTPConnection):\n \n         \"\"\"\n         data = utf8(data)\n-        if self.protocol is None:\n+        if self.protocol is None or self.protocol.is_closing():\n+            raise WebSocketClosedError()\n+        try:\n+            self.protocol.write_ping(data)\n+        except StreamClosedError:\n             raise WebSocketClosedError()\n-        self.protocol.write_ping(data)\n \n     def on_pong(self, data: bytes) -> None:\n         pass\n"
+    },
+    {
+      "id": "BUG-5",
+      "title": "IOStream.start_tls() leaks unwrapped socket fd and breaks stream.close() when ssl_wrap_socket() raises",
+      "severity": "high",
+      "category": "iostream_ssl_lifecycle",
+      "why_rag_missed_it": "Commit d7f4d29c6e hardened `IOStream.start_tls()` against post-wrap timeout/cancellation leaks and commit 560fa9c518 fixed `TCPServer._handle_connection` on `ssl_wrap_socket()` failures, but `start_tls()` still detaches the IOLoop handler and sets `self.socket = None` before `ssl_wrap_socket()`, leaking the OS socket fd and causing `stream.close()` to raise `AttributeError`.",
+      "token_distance_bridged": 1059615,
+      "origin_commit": {
+        "sha": "d7f4d29c6ec8fde911b8ba1b547df4f051acc719",
+        "date": "2026-09-19",
+        "subject": "fix: close SSL stream and cancel start_tls future on TLS timeout",
+        "tok_offset": 1219088,
+        "excerpt": "+        future.add_done_callback(\n+            lambda f: ssl_stream.close() if f.cancelled() else None\n+        )"
+      },
+      "live_bug": {
+        "file": "tornado/iostream.py",
+        "lines": "1374-1400",
+        "tok_offset": 159473,
+        "code_excerpt": "        socket = self.socket\n        self.io_loop.remove_handler(socket)\n        self.socket = None  # type: ignore\n        socket = ssl_wrap_socket(\n            socket,\n            ssl_options,\n            server_hostname=server_hostname,\n            server_side=server_side,\n            do_handshake_on_connect=False,\n        )\n        orig_close_callback = self._close_callback\n        self._close_callback = None\n\n        future: Future[SSLIOStream] = Future()\n        ssl_stream = SSLIOStream(socket, ssl_options=ssl_options)\n        ssl_stream.set_close_callback(orig_close_callback)\n        ssl_stream._ssl_connect_future = future\n        ssl_stream.max_buffer_size = self.max_buffer_size\n        ssl_stream.read_chunk_size = self.read_chunk_size\n        # The socket now belongs to ssl_stream, which the caller can't see\n        # until the handshake completes. If the caller gives up (e.g. on a\n        # timeout) and cancels the future, close the stream so the socket\n        # is not leaked.\n        future.add_done_callback(\n            lambda f: ssl_stream.close() if f.cancelled() else None\n        )\n        return future\n"
+      },
+      "repro_script_path": "data/repros/repro_tornadoweb__tornado.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-5 REPRODUCED] start_tls() failed with FileNotFoundError; fd=6 remained open (os.fstat succeeded=True), stream.closed()=False, and stream.close() raised AttributeError: 'NoneType' object has no attribute 'close'",
+      "fix_patch": "diff --git a/tornado/iostream.py b/tornado/iostream.py\nindex 57ea6c45..e3c1334f 100644\n--- a/tornado/iostream.py\n+++ b/tornado/iostream.py\n@@ -1373,14 +1373,21 @@ class IOStream(BaseIOStream):\n \n         socket = self.socket\n         self.io_loop.remove_handler(socket)\n+        self._state = None\n         self.socket = None  # type: ignore\n-        socket = ssl_wrap_socket(\n-            socket,\n-            ssl_options,\n-            server_hostname=server_hostname,\n-            server_side=server_side,\n-            do_handshake_on_connect=False,\n-        )\n+        try:\n+            socket = ssl_wrap_socket(\n+                socket,\n+                ssl_options,\n+                server_hostname=server_hostname,\n+                server_side=server_side,\n+                do_handshake_on_connect=False,\n+            )\n+        except BaseException:\n+            socket.close()\n+            self._closed = True\n+            self._signal_closed()\n+            raise\n         orig_close_callback = self._close_callback\n         self._close_callback = None\n \n"
+    },
+    {
+      "id": "BUG-6",
+      "title": "Reloading translations leaves stale Locale._cache and _use_gettext state, and Locale.format_day() ignores datetime tzinfo",
+      "severity": "medium",
+      "category": "state_corruption",
+      "why_rag_missed_it": "Module-level functions `load_translations()`, `load_gettext_translations()`, and `set_default_locale()` mutate `_translations`, `_supported_locales`, and `_use_gettext` across commits (ebdb3555ca) without clearing `Locale._cache` (forcing tests to call a private `clear_locale_cache()` helper) or resetting `_use_gettext = False`; meanwhile 4d4d80c1d0 and 7a43241ca7 normalized aware datetimes in `Locale.format_date()` without updating `Locale.format_day()`.",
+      "token_distance_bridged": 880619,
+      "origin_commit": {
+        "sha": "ebdb3555caae976d77fb7fb2c287ca583fbe01ad",
+        "date": "2026-10-04",
+        "subject": "locale: Detect CSV translation encoding per file",
+        "tok_offset": 1048014,
+        "excerpt": "+        with open(full_path, encoding=file_encoding) as f:\n             _translations[locale] = {}"
+      },
+      "live_bug": {
+        "file": "tornado/locale.py",
+        "lines": "174-270",
+        "tok_offset": 167395,
+        "code_excerpt": "    @classmethod\n    def get(cls, code: str) -> Locale:\n        \"\"\"Returns the Locale for the given locale code.\n\n        If it is not supported, we raise an exception.\n        \"\"\"\n        if code not in cls._cache:\n            assert code in _supported_locales\n            translations = _translations.get(code, None)\n            if translations is None:\n                locale: Locale = CSVLocale(code, {})\n            elif _use_gettext:\n                locale = GettextLocale(code, translations)\n            else:\n                locale = CSVLocale(code, translations)\n            cls._cache[code] = locale\n        return cls._cache[code]\n\n\n    def format_day(\n        self, date: datetime.datetime, gmt_offset: int = 0, dow: bool = True\n    ) -> str:\n        \"\"\"Formats the given date as a day of week.\n\n        Example: \"Monday, January 22\". You can remove the day of week with\n        ``dow=False``.\n        \"\"\"\n        local_date = date - datetime.timedelta(minutes=gmt_offset)\n        _ = self.translate\n        if dow:\n            return _(\"%(weekday)s, %(month_name)s %(day)s\") % {\n                \"month_name\": self._months[local_date.month - 1],\n                \"weekday\": self._weekdays[local_date.weekday()],\n                \"day\": str(local_date.day),\n            }\n        else:\n            return _(\"%(month_name)s %(day)s\") % {\n                \"month_name\": self._months[local_date.month - 1],\n                \"day\": str(local_date.day),\n            }\n\n"
+      },
+      "repro_script_path": "data/repros/repro_tornadoweb__tornado.py",
+      "repro_verified": true,
+      "repro_stdout": "[BUG-6 REPRODUCED] Reloading translations returned stale 'Hola v1' instead of 'Hola v2'; en_US.format_date() -> 'January 1, 2026 at 8:00 pm' (Jan 1 UTC) while en_US.format_day() -> 'Friday, January 2' (wrong day)",
+      "fix_patch": "diff --git a/tornado/locale.py b/tornado/locale.py\nindex a6102cca..ab060fb4 100644\n--- a/tornado/locale.py\n+++ b/tornado/locale.py\n@@ -86,6 +86,7 @@ def set_default_locale(code: str) -> None:\n     global _supported_locales\n     _default_locale = code\n     _supported_locales = frozenset(list(_translations.keys()) + [_default_locale])\n+    Locale._cache.clear()\n \n \n def load_translations(directory: str, encoding: str | None = None) -> None:\n@@ -125,6 +126,7 @@ def load_translations(directory: str, encoding: str | None = None) -> None:\n     \"\"\"\n     global _translations\n     global _supported_locales\n+    global _use_gettext\n     _translations = {}\n     for path in os.listdir(directory):\n         if not path.endswith(\".csv\"):\n@@ -173,6 +175,8 @@ def load_translations(directory: str, encoding: str | None = None) -> None:\n                     continue\n                 _translations[locale].setdefault(plural, {})[english] = translation\n     _supported_locales = frozenset(list(_translations.keys()) + [_default_locale])\n+    _use_gettext = False\n+    Locale._cache.clear()\n     gen_log.debug(\"Supported locales: %s\", sorted(_supported_locales))\n \n \n@@ -215,6 +219,7 @@ def load_gettext_translations(directory: str, domain: str) -> None:\n             continue\n     _supported_locales = frozenset(list(_translations.keys()) + [_default_locale])\n     _use_gettext = True\n+    Locale._cache.clear()\n     gen_log.debug(\"Supported locales: %s\", sorted(_supported_locales))\n \n \n@@ -443,6 +448,10 @@ class Locale:\n         Example: \"Monday, January 22\". You can remove the day of week with\n         ``dow=False``.\n         \"\"\"\n+        if date.tzinfo is None:\n+            date = date.replace(tzinfo=datetime.UTC)\n+        else:\n+            date = date.astimezone(datetime.UTC)\n         local_date = date - datetime.timedelta(minutes=gmt_offset)\n         _ = self.translate\n         if dow:\n"
+    }
+  ]
+}
